@@ -101,3 +101,7 @@
 [submodule "soem/soem"]
 	path = soem/soem
 	url = https://github.com/OpenEtherCATsociety/SOEM.git
+
+[submodule "l8w8jwt/l8w8jwt"]
+	path = l8w8jwt/l8w8jwt
+	url = https://codeberg.org/GlitchedPolygons/l8w8jwt.git
