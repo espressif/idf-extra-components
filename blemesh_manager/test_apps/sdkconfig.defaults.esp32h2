@@ -1,0 +1,2 @@
+# The CI esp32h2 runner connects through USB-Serial/JTAG, so Unity reads input there.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
