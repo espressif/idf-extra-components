@@ -800,6 +800,7 @@ static int push_meta(struct dhara_journal *j, const uint8_t *meta,
 {
     const dhara_page_t old_head = j->head;
     dhara_error_t my_err;
+    int i;
     const size_t offset =
         hdr_user_offset(j->head & ((1 << j->log2_ppc) - 1));
 
@@ -828,8 +829,27 @@ static int push_meta(struct dhara_journal *j, const uint8_t *meta,
     hdr_set_bb_current(j->page_buf, j->bb_current);
     hdr_set_bb_last(j->page_buf, j->bb_last);
 
-    if (dhara_nand_prog(j->nand, j->head + 1, j->page_buf, &my_err) < 0) {
-        return recover_from(j, my_err, err);
+    /* The user page at j->head is already programmed: never leave
+     * j->head there, or the next enqueue programs it twice.
+     *
+     * Only DHARA_E_BAD_BLOCK means the page may have been touched
+     * (spi_nand_flash dhara_glue.c contract), so retry other errors in
+     * place. If retries run out, retire the block: lost capacity is
+     * better than corrupted data.
+     */
+    for (i = 0; i < DHARA_MAX_RETRIES; i++) {
+        if (!dhara_nand_prog(j->nand, j->head + 1, j->page_buf,
+                             &my_err)) {
+            break;
+        }
+
+        if (my_err == DHARA_E_BAD_BLOCK) {
+            return recover_from(j, my_err, err);
+        }
+    }
+
+    if (i == DHARA_MAX_RETRIES) {
+        return recover_from(j, DHARA_E_BAD_BLOCK, err);
     }
 
     j->flags &= ~DHARA_JOURNAL_F_DIRTY;
