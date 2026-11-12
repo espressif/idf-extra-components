@@ -39,6 +39,9 @@ typedef struct {
 /**
  * @brief Initialize flash dispatcher.
  *
+ * Blocking flash mappings created before initialization remain tracked.
+ * Dispatched writes and erases wait until these mappings are released.
+ *
  * @param[in]  cfg: Configuration structure
  *
  * @return
