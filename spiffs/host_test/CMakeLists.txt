@@ -15,7 +15,7 @@ add_custom_target(image.bin)
 add_custom_command(
     TARGET image.bin
     POST_BUILD
-    COMMAND python ../../spiffsgen.py 2097152 ../../spiffs ${build_dir}/image.bin
+    COMMAND ${PYTHON} ../../spiffsgen.py 2097152 ../../spiffs ${build_dir}/image.bin
 )
 
 set_property(
