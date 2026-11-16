@@ -4,20 +4,18 @@
 #
 # SPDX-FileCopyrightText: 2019-2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: Apache-2.0
+from __future__ import annotations
+
 import io
 import math
 import os
 import struct
+import typing
 
 from esp_pylib.logger import log
 
-try:
-    import typing
-
-    TSP = typing.TypeVar('TSP', bound='SpiffsObjPageWithIdx')
-    ObjIdsItem = tuple[int, type[TSP]]
-except ImportError:
-    pass
+TSP = typing.TypeVar('TSP', bound='SpiffsObjPageWithIdx')
+ObjIdsItem = tuple[int, type[TSP]]
 
 
 SPIFFS_PH_FLAG_USED_FINAL_INDEX = 0xF8
@@ -38,21 +36,21 @@ SPIFFS_BLOCK_IX_LEN = 2  # spiffs_block_ix
 class SpiffsBuildConfig:
     def __init__(
         self,
-        page_size,  # type: int
-        page_ix_len,  # type: int
-        block_size,  # type: int
-        block_ix_len,  # type: int
-        meta_len,  # type: int
-        obj_name_len,  # type: int
-        obj_id_len,  # type: int
-        span_ix_len,  # type: int
-        packed,  # type: bool
-        aligned,  # type: bool
-        endianness,  # type: str
-        use_magic,  # type: bool
-        use_magic_len,  # type: bool
-        aligned_obj_ix_tables,  # type: bool
-    ):
+        page_size: int,
+        page_ix_len: int,
+        block_size: int,
+        block_ix_len: int,
+        meta_len: int,
+        obj_name_len: int,
+        obj_id_len: int,
+        span_ix_len: int,
+        packed: bool,
+        aligned: bool,
+        endianness: str,
+        use_magic: bool,
+        use_magic_len: bool,
+        aligned_obj_ix_tables: bool,
+    ) -> None:
         if block_size % page_size != 0:
             log.die('block size should be a multiple of page size')
 
@@ -120,31 +118,31 @@ class SpiffsPage:
 
     _len_dict = {1: 'B', 2: 'H', 4: 'I', 8: 'Q'}
 
-    def __init__(self, bix, build_config):  # type: (int, SpiffsBuildConfig) -> None
+    def __init__(self, bix: int, build_config: SpiffsBuildConfig) -> None:
         self.build_config = build_config
         self.bix = bix
 
-    def to_binary(self):  # type: () -> bytes
+    def to_binary(self) -> bytes:
         raise NotImplementedError()
 
 
 class SpiffsObjPageWithIdx(SpiffsPage):
-    def __init__(self, obj_id, build_config):  # type: (int, SpiffsBuildConfig) -> None
+    def __init__(self, obj_id: int, build_config: SpiffsBuildConfig) -> None:
         super().__init__(0, build_config)
         self.obj_id = obj_id
 
-    def to_binary(self):  # type: () -> bytes
+    def to_binary(self) -> bytes:
         raise NotImplementedError()
 
 
 class SpiffsObjLuPage(SpiffsPage):
-    def __init__(self, bix, build_config):  # type: (int, SpiffsBuildConfig) -> None
+    def __init__(self, bix: int, build_config: SpiffsBuildConfig) -> None:
         SpiffsPage.__init__(self, bix, build_config)
 
         self.obj_ids_limit = self.build_config.OBJ_LU_PAGES_OBJ_IDS_LIM
-        self.obj_ids = list()  # type: typing.List[ObjIdsItem]
+        self.obj_ids: list[ObjIdsItem] = []
 
-    def _calc_magic(self, blocks_lim):  # type: (int) -> int
+    def _calc_magic(self, blocks_lim: int) -> int:
         # Calculate the magic value mirroring computation done by the macro SPIFFS_MAGIC defined in
         # spiffs_nucleus.h
         magic = 0x20140529 ^ self.build_config.page_size
@@ -154,7 +152,7 @@ class SpiffsObjLuPage(SpiffsPage):
         mask = (2 << (8 * self.build_config.obj_id_len)) - 1
         return magic & mask
 
-    def register_page(self, page):  # type: (TSP) -> None
+    def register_page(self, page: TSP) -> None:
         if not self.obj_ids_limit > 0:
             raise SpiffsFullError()
 
@@ -162,7 +160,7 @@ class SpiffsObjLuPage(SpiffsPage):
         self.obj_ids.append(obj_id)
         self.obj_ids_limit -= 1
 
-    def to_binary(self):  # type: () -> bytes
+    def to_binary(self) -> bytes:
         img = b''
 
         for obj_id, page_type in self.obj_ids:
@@ -180,7 +178,7 @@ class SpiffsObjLuPage(SpiffsPage):
 
         return img
 
-    def magicfy(self, blocks_lim):  # type: (int) -> None
+    def magicfy(self, blocks_lim: int) -> None:
         # Only use magic value if no valid obj id has been written to the spot, which is the
         # spot taken up by the last obj id on last lookup page. The parent is responsible
         # for determining which is the last lookup page and calling this function.
@@ -197,7 +195,7 @@ class SpiffsObjLuPage(SpiffsPage):
 
 
 class SpiffsObjIndexPage(SpiffsObjPageWithIdx):
-    def __init__(self, obj_id, span_ix, size, name, build_config):  # type: (int, int, int, str, SpiffsBuildConfig) -> None
+    def __init__(self, obj_id: int, span_ix: int, size: int, name: str, build_config: SpiffsBuildConfig) -> None:
         super().__init__(obj_id, build_config)
         self.span_ix = span_ix
         self.name = name
@@ -208,16 +206,16 @@ class SpiffsObjIndexPage(SpiffsObjPageWithIdx):
         else:
             self.pages_lim = self.build_config.OBJ_INDEX_PAGES_OBJ_IDS_LIM
 
-        self.pages = list()  # type: typing.List[int]
+        self.pages: list[int] = []
 
-    def register_page(self, page):  # type: (SpiffsObjDataPage) -> None
+    def register_page(self, page: SpiffsObjDataPage) -> None:
         if not self.pages_lim > 0:
             raise SpiffsFullError
 
         self.pages.append(page.offset)
         self.pages_lim -= 1
 
-    def to_binary(self):  # type: () -> bytes
+    def to_binary(self) -> bytes:
         obj_id = self.obj_id ^ (1 << ((self.build_config.obj_id_len * 8) - 1))
         img = struct.pack(
             SpiffsPage._endianness_dict[self.build_config.endianness]
@@ -269,13 +267,13 @@ class SpiffsObjIndexPage(SpiffsObjPageWithIdx):
 
 
 class SpiffsObjDataPage(SpiffsObjPageWithIdx):
-    def __init__(self, offset, obj_id, span_ix, contents, build_config):  # type: (int, int, int, bytes, SpiffsBuildConfig) -> None
+    def __init__(self, offset: int, obj_id: int, span_ix: int, contents: bytes, build_config: SpiffsBuildConfig) -> None:
         super().__init__(obj_id, build_config)
         self.span_ix = span_ix
         self.contents = contents
         self.offset = offset
 
-    def to_binary(self):  # type: () -> bytes
+    def to_binary(self) -> bytes:
         img = struct.pack(
             SpiffsPage._endianness_dict[self.build_config.endianness]
             + SpiffsPage._len_dict[self.build_config.obj_id_len]
@@ -296,20 +294,20 @@ class SpiffsObjDataPage(SpiffsObjPageWithIdx):
 
 
 class SpiffsBlock:
-    def _reset(self):  # type: () -> None
+    def _reset(self) -> None:
         self.cur_obj_index_span_ix = 0
         self.cur_obj_data_span_ix = 0
         self.cur_obj_id = 0
-        self.cur_obj_idx_page = None  # type: typing.Optional[SpiffsObjIndexPage]
+        self.cur_obj_idx_page: SpiffsObjIndexPage | None = None
 
-    def __init__(self, bix, build_config):  # type: (int, SpiffsBuildConfig) -> None
+    def __init__(self, bix: int, build_config: SpiffsBuildConfig) -> None:
         self.build_config = build_config
         self.offset = bix * self.build_config.block_size
         self.remaining_pages = self.build_config.OBJ_USABLE_PAGES_PER_BLOCK
-        self.pages = list()  # type: typing.List[SpiffsPage]
+        self.pages: list[SpiffsPage] = []
         self.bix = bix
 
-        lu_pages = list()
+        lu_pages = []
         for i in range(self.build_config.OBJ_LU_PAGES_PER_BLOCK):
             page = SpiffsObjLuPage(self.bix, self.build_config)
             lu_pages.append(page)
@@ -321,7 +319,7 @@ class SpiffsBlock:
 
         self._reset()
 
-    def _register_page(self, page):  # type: (TSP) -> None
+    def _register_page(self, page: TSP) -> None:
         if isinstance(page, SpiffsObjDataPage):
             assert self.cur_obj_idx_page is not None
             self.cur_obj_idx_page.register_page(page)  # can raise SpiffsFullError
@@ -339,7 +337,9 @@ class SpiffsBlock:
 
         self.pages.append(page)
 
-    def begin_obj(self, obj_id, size, name, obj_index_span_ix=0, obj_data_span_ix=0):  # type: (int, int, str, int, int) -> None
+    def begin_obj(
+        self, obj_id: int, size: int, name: str, obj_index_span_ix: int = 0, obj_data_span_ix: int = 0
+    ) -> None:
         if not self.remaining_pages > 0:
             raise SpiffsFullError()
         self._reset()
@@ -356,7 +356,7 @@ class SpiffsBlock:
         self.remaining_pages -= 1
         self.cur_obj_index_span_ix += 1
 
-    def update_obj(self, contents):  # type: (bytes) -> None
+    def update_obj(self, contents: bytes) -> None:
         if not self.remaining_pages > 0:
             raise SpiffsFullError()
         page = SpiffsObjDataPage(
@@ -372,13 +372,13 @@ class SpiffsBlock:
         self.cur_obj_data_span_ix += 1
         self.remaining_pages -= 1
 
-    def end_obj(self):  # type: () -> None
+    def end_obj(self) -> None:
         self._reset()
 
-    def is_full(self):  # type: () -> bool
+    def is_full(self) -> bool:
         return self.remaining_pages <= 0
 
-    def to_binary(self, blocks_lim):  # type: (int) -> bytes
+    def to_binary(self, blocks_lim: int) -> bytes:
         img = b''
 
         if self.build_config.use_magic:
@@ -398,19 +398,19 @@ class SpiffsBlock:
 
 
 class SpiffsFS:
-    def __init__(self, img_size, build_config):  # type: (int, SpiffsBuildConfig) -> None
+    def __init__(self, img_size: int, build_config: SpiffsBuildConfig) -> None:
         if img_size % build_config.block_size != 0:
             log.die('image size should be a multiple of block size')
 
         self.img_size = img_size
         self.build_config = build_config
 
-        self.blocks = list()  # type: typing.List[SpiffsBlock]
+        self.blocks: list[SpiffsBlock] = []
         self.blocks_lim = self.img_size // self.build_config.block_size
         self.remaining_blocks = self.blocks_lim
         self.cur_obj_id = 1  # starting object id
 
-    def _create_block(self):  # type: () -> SpiffsBlock
+    def _create_block(self) -> SpiffsBlock:
         if self.is_full():
             log.die('the image size has been exceeded')
 
@@ -419,10 +419,10 @@ class SpiffsFS:
         self.remaining_blocks -= 1
         return block
 
-    def is_full(self):  # type: () -> bool
+    def is_full(self) -> bool:
         return self.remaining_blocks <= 0
 
-    def create_file(self, img_path, file_path):  # type: (str, str) -> None
+    def create_file(self, img_path: str, file_path: str) -> None:
         # obj_name_len includes NUL (CONFIG_SPIFFS_OBJ_NAME_LEN); max chars is obj_name_len - 1.
         if len(img_path) > self.build_config.obj_name_len - 1:
             log.die(f"object name '{img_path}' too long")
@@ -481,7 +481,7 @@ class SpiffsFS:
 
         self.cur_obj_id += 1
 
-    def to_binary(self):  # type: () -> bytes
+    def to_binary(self) -> bytes:
         img = b''
         all_blocks = []
         for block in self.blocks:
@@ -547,7 +547,7 @@ def _generate_spiffs_image(
         image_file.write(spiffs.to_binary())
 
 
-def _build_cli():  # type: () -> typing.Any
+def _build_cli() -> typing.Any:
     import rich_click as click
     from esp_pylib.cli_types import AnyIntType
 
@@ -649,7 +649,7 @@ def _build_cli():  # type: () -> typing.Any
     return cli
 
 
-def main():  # type: () -> None
+def main() -> None:
     _build_cli()()
 
 

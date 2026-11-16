@@ -6,7 +6,6 @@ from pytest_embedded_idf.utils import idf_parametrize
 
 
 @pytest.mark.generic
-@pytest.mark.flaky(reruns=2, reruns_delay=5)
 @pytest.mark.parametrize(
     'config',
     [
@@ -20,7 +19,7 @@ def test_spiffs_generic(dut: Dut) -> None:
     dut.run_all_single_board_cases(timeout=120)
 
 
-@pytest.mark.quad_psram
+@pytest.mark.generic
 @pytest.mark.parametrize(
     'config',
     [

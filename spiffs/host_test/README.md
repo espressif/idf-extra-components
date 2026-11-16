@@ -1,6 +1,3 @@
-| Supported Targets | Linux |
-| ----------------- | ----- |
-
 This is a test project for spiffs-related APIs on Linux target (CONFIG_IDF_TARGET_LINUX).
 
 # Build
