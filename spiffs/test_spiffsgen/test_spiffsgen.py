@@ -3,27 +3,20 @@
 # SPDX-License-Identifier: Apache-2.0
 import os
 import sys
+import typing
 import unittest
 
-try:
-    import typing
-except ImportError:
-    pass
-
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-try:
-    import spiffsgen
-except ImportError:
-    raise
+import spiffsgen
 
 
 class SpiffsgenTest(unittest.TestCase):
-    def test_configs(self):  # type: () -> None
+    def test_configs(self) -> None:
         """Run spiffsgen with different configs, and check that
         an image is generated (there is no exception), and the image size
         is as expected.
         """
-        default_config = dict(
+        default_config: dict[str, typing.Any] = dict(
             page_size=256,
             page_ix_len=spiffsgen.SPIFFS_PAGE_IX_LEN,
             block_size=4096,
@@ -40,7 +33,7 @@ class SpiffsgenTest(unittest.TestCase):
             aligned_obj_ix_tables=False
         )
 
-        def make_config(**kwargs):  # type: (typing.Any) -> spiffsgen.SpiffsBuildConfig
+        def make_config(**kwargs: typing.Any) -> spiffsgen.SpiffsBuildConfig:
             """Return SpiffsBuildConfig object with configuration set
             by default_config plus any options overridden in kwargs.
             """

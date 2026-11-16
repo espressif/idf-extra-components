@@ -11,7 +11,7 @@ set(pr)
 list(APPEND srcs "spiffs_api.c" ${original_srcs})
 
 if(NOT ${target} STREQUAL "linux")
-    list(APPEND pr bootloader_support vfs esptool_py)
+    list(APPEND pr vfs)
     list(APPEND srcs "esp_spiffs.c")
 endif()
 
