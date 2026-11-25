@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-04
+
+### Fixed
+
+- READY wait no longer rounds erase/program latency up to a FreeRTOS tick
+- Flash BDL read/write/erase/ioctl are serialized with the (now recursive) device mutex
+
 ## [1.5.0] - 2026-11-20
 
 ### Added

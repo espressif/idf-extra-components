@@ -52,8 +52,8 @@ static esp_err_t parse_parameter_page(spi_nand_flash_device_t *dev, const nand_p
     dev->chip.num_blocks = param->blocks_per_lun;
     /* A CRC-valid page can still leave a timing at 0. Geometry stays; the
      * zero field uses the same Kconfig bound as the geometry-fallback path.
-     * nand_wait_for_ready() treats this as the expected busy time (timeout is
-     * 10x). A non-zero ONFI value is kept. */
+     * nand_wait_for_ready() uses this only for poll pacing (hang bound is a
+     * fixed 400 ms). A non-zero ONFI value is kept. */
     if (param->t_r_max_us == 0) {
         ESP_LOGW(TAG, "ONFI tR is 0; using CONFIG_NAND_FLASH_GENERIC_T_R_US=%d us",
                  CONFIG_NAND_FLASH_GENERIC_T_R_US);
