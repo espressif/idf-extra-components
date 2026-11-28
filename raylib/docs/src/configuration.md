@@ -6,19 +6,17 @@ Run `idf.py menuconfig` and open **Component config → Raylib**.
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `CONFIG_RAYLIB_FRAMEBUFFER_FORMAT` | RGB565 | Pixel format of the framebuffer and of the pixels your callback receives. 16 bpp is what panels take natively; RGBA8888 is raylib's own format and needs no conversion. |
+| `CONFIG_RAYLIB_FRAMEBUFFER_FORMAT` | `RGB565` | Pixel format of the framebuffer and of the pixels your callback receives. 16 bpp is what panels take natively; RGBA8888 is raylib's own format and needs no conversion. |
 | `CONFIG_RAYLIB_USE_PSRAM` | on when PSRAM is available | Place large buffers (framebuffer, textures) in PSRAM instead of internal RAM; smaller ones stay internal. |
 
 ### Pixel formats
 
 | Format | Bytes per pixel | Layout |
 | --- | --- | --- |
-| RGB565 | 2 | R in bits 15:11, G in 10:5, B in 4:0 |
-| RGB888 | 3 | R, then G, then B |
-| RGBA8888 | 4 | R, then G, then B, then A |
-| RGB332 | 1 | R in bits 7:5, G in 4:2, B in 1:0 |
-
-`CONFIG_RAYLIB_USE_PSRAM` is visible only when `CONFIG_SPIRAM` is enabled. Blocks of 32 KiB and above go to PSRAM first and fall back to internal RAM; smaller blocks, which the renderer walks constantly, stay in internal RAM.
+| `RGB565` | 2 | R in bits 15:11, G in 10:5, B in 4:0 |
+| `RGB888` | 3 | R, then G, then B |
+| `RGBA8888` | 4 | R, then G, then B, then A |
+| `RGB332` | 1 | R in bits 7:5, G in 4:2, B in 1:0 |
 
 The pixel format must agree with what your panel expects. If colors look striped or shifted, check this option and the [swap_bytes](api.md#struct-esp_raylib_display_config_t) flag first.
 
@@ -29,6 +27,12 @@ The pixel format must agree with what your panel expects. If colors look striped
 | `CONFIG_RAYLIB_USE_ESP_DSP` | on | Route the software renderer's 4x4 matrix multiply and per-vertex transform through [esp-dsp](https://github.com/espressif/esp-dsp)'s hand-vectorized kernels instead of rlsw's scalar code. |
 
 Each target gets its own kernel: LX7 SIMD on ESP32-S3, a dedicated LX6 assembly routine on ESP32, the RISC-V vector extension on ESP32-P4. Chips without an optimized kernel fall back to plain C inside esp-dsp: correct, but no faster than the scalar code, so disabling it there saves the dependency.
+
+## Gestures
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `CONFIG_RAYLIB_ENABLE_GESTURES` | off | Compile raylib's gesture recognizer (`rgestures.h`) for tap, double-tap, hold, drag, swipe and pinch detection from touch input. See [Gestures](gestures.md). |
 
 ## Resource loaders
 

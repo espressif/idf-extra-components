@@ -34,7 +34,7 @@ typedef struct esp_raylib_display_t {
     SemaphoreHandle_t flush_ready;
     StaticSemaphore_t flush_ready_storage;
     int64_t start_us;
-    esp_raylib_mirror_t mirror;
+    esp_raylib_display_transform_t mirror;
     bool swap_bytes;
     /* ISR-visible. flush_ready() is a no-op until present_start() seeds the
      * semaphore, and again after the present task's final wait, so a
@@ -65,3 +65,10 @@ static inline void esp_raylib_wait(esp_raylib_display_t *d)
 {
     xSemaphoreTake(d->flush_ready, portMAX_DELAY);
 }
+
+/* Sample all registered devices into frame (zeroed, count clamped). Points are
+ * already scaled, transformed and clamped into a width x height window. */
+void esp_raylib_touch_input_poll(esp_raylib_touch_frame_t *frame, int width, int height);
+
+/* True when at least one touch input device was registered. */
+bool esp_raylib_touch_input_present(void);

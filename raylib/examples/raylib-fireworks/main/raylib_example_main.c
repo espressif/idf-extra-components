@@ -7,6 +7,7 @@
 #include "freertos/task.h"
 
 #include "esp_err.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_attr.h"
 #include "driver/gpio.h"
@@ -124,6 +125,7 @@ static void raylib_task(void *arg)
     SetRandomSeed((unsigned)esp_timer_get_time());
     fireworks_init(LCD_H_RES, LCD_V_RES);
 
+    uint32_t frames = 0;
     while (!WindowShouldClose()) {
         /* raw frame time: fireworks_update paces itself with a fixed-step
          * accumulator, so the show stays in sync with wall time */
@@ -132,6 +134,11 @@ static void raylib_task(void *arg)
         BeginDrawing();
         fireworks_draw((float)GetTime());
         EndDrawing();
+
+        frames++;
+        if (frames == 60) {
+            ESP_LOGI("fireworks", "rendered %lu frames (%d fps)", (unsigned long)frames, GetFPS());
+        }
     }
 
     CloseWindow();
@@ -148,7 +155,7 @@ void app_main(void)
     const esp_raylib_display_config_t display_cfg = {
         .chunk_rows = LCD_BAND_ROWS,
         .swap_bytes = true,    /* ST7789 over SPI takes RGB565 MSB first */
-        .mirror = ESP_RAYLIB_MIRROR_Y,  /* ST7789 scans row 0 as the panel top */
+        .mirror = ESP_RAYLIB_DISPLAY_MIRROR_Y,  /* ST7789 scans row 0 as the panel top */
         .flush_cb = panel_flush,
         .user_data = &ctx,
     };
