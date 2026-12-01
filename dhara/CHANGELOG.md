@@ -7,6 +7,8 @@ and this component adheres to [Semantic Versioning](https://semver.org/spec/v2.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-01
+
 ### Fixed
 
 - Possible data corruption after a failed metadata page write.
