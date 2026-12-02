@@ -1,16 +1,22 @@
 name: libexpat
-version: 2.9.0
+version: 2.11.0
 cpe: cpe:2.3:a:libexpat_project:libexpat:{}:*:*:*:*:*:*:*
 supplier: 'Organization: libexpat_project'
 description: Fast streaming XML parser written in C99
 url: https://github.com/libexpat/libexpat/
-hash: a76b1174c1ea52abb639a4c69d52b630a8a106a2
+hash: bbdb35e85b68284cb20ad8876c56e9b80175babb
 cve-exclude-list:
-  - cve: CVE-2026-102633
-    reason: Resolved in version 2.9.0 with commit 209801d7fbaf07ab74bae8cb32dd2ab9e5846118
+  - cve: CVE-2026-124317
+    reason: Resolved in version 2.11.0 with commit 3f83976721f156ea77173bc76fa49e6c077e817f
+  - cve: CVE-2026-134703
+    reason: Resolved in version 2.11.0 with commit 0d6dacce2895f5805d704e3cb76c64b6ee98e4c7
+  - cve: CVE-2026-128241
+    reason: Resolved in version 2.11.0 with commit 3d3f3aedea52216b006046333704e1c28524f183
   - cve: CVE-2026-113351
-    reason: Resolved in version 2.9.0. Check https://github.com/libexpat/libexpat/pull/1431
-  - cve: CVE-2026-77214
-    reason: Resolved in version 2.9.0 with commit 4d9b1c499ecb66323260a7274edcf86c5eab0517
+    reason: Resolved in version 2.10.0 with commit d8f31e647a4d1eda088e89354f4769b0dad303d3
   - cve: CVE-2026-115506
-    reason: Resolved in version 2.9.0. Check https://github.com/libexpat/libexpat/pull/1433
+    reason: Resolved in version 2.10.0 with commit c30145b28632b31f805d57f9838ba36b8db99367
+  - cve: CVE-2026-117610
+    reason: Resolved in version 2.10.0 with commit 2480a0520fee623a8f7c3f038ff9fb491105472c
+  - cve: CVE-2026-118370
+    reason: Resolved in version 2.10.0 with commit c8c6d89617e7408235b160d14707de4ca9e40be7
