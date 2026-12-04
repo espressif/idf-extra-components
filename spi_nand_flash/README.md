@@ -1,5 +1,7 @@
 # SPI NAND Flash Driver
 
+[![Component Registry](https://components.espressif.com/components/espressif/spi_nand_flash/badge.svg)](https://components.espressif.com/components/espressif/spi_nand_flash)
+
 This driver is designed to support SPI NAND Flash with ESP chipsets.
 
 This component incorporates the [dhara library](https://github.com/dlbeer/dhara) via the `espressif/dhara` component (vendored in-tree; no separate submodule checkout required), licenced under the [LICENCE](https://github.com/dlbeer/dhara/blob/master/LICENSE)

@@ -1,5 +1,7 @@
 # NAND Flash translation layer for small MCUs
 
+[![Component Registry](https://components.espressif.com/components/espressif/dhara/badge.svg)](https://components.espressif.com/components/espressif/dhara)
+
 This component provides an ESP-IDF wrapper around the [Dhara library](https://github.com/dlbeer/dhara),
 a NAND Flash Translation Layer for small MCUs.
 

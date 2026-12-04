@@ -1,5 +1,7 @@
 # SPI NAND Flash FatFS Integration
 
+[![Component Registry](https://components.espressif.com/components/espressif/spi_nand_flash_fatfs/badge.svg)](https://components.espressif.com/components/espressif/spi_nand_flash_fatfs)
+
 FatFS-related examples and helpers for the SPI NAND Flash driver (`spi_nand_flash`).
 
 ## Requirements (read first)
