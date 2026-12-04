@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * SPDX-FileContributor: 2015-2023 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileContributor: 2015-2026 Espressif Systems (Shanghai) CO LTD
  */
 
 #pragma once
@@ -54,9 +54,6 @@ typedef struct spi_nand_transaction_t spi_nand_transaction_t;
 #define STAT_WRITE_ENABLED  (1 << 1)
 #define STAT_ERASE_FAILED   (1 << 2)
 #define STAT_PROGRAM_FAILED (1 << 3)
-#define STAT_ECC0           (1 << 4)
-#define STAT_ECC1           (1 << 5)
-#define STAT_ECC2           (1 << 6)
 
 size_t spi_nand_get_dma_alignment(void);
 esp_err_t spi_nand_execute_transaction(spi_nand_flash_device_t *handle, spi_nand_transaction_t *transaction);
@@ -71,6 +68,9 @@ esp_err_t spi_nand_read(spi_nand_flash_device_t *handle, uint8_t *data, uint16_t
 esp_err_t spi_nand_program_execute(spi_nand_flash_device_t *handle, uint32_t page);
 esp_err_t spi_nand_program_load(spi_nand_flash_device_t *handle, const uint8_t *data, uint16_t column, uint16_t length);
 esp_err_t spi_nand_erase_block(spi_nand_flash_device_t *handle, uint32_t page);
+
+/** Single-I/O cache read (used for ONFI probe and generic chips). */
+esp_err_t spi_nand_read_sio(spi_nand_flash_device_t *handle, uint8_t *data, uint16_t column, uint16_t length);
 
 #ifdef __cplusplus
 }
