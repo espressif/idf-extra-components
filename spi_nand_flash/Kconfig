@@ -87,7 +87,8 @@ menu "SPI NAND Flash configuration"
             help
                 Page read busy time (t_R). Used for Kconfig geometry, and when a
                 CRC-valid ONFI page leaves tR at 0. A non-zero ONFI tR is kept.
-                nand_wait_for_ready() times out at 10x this value. Prefer datasheet max.
+                Used to pace nand_wait_for_ready() (not the hang bound; hang is a fixed 400 ms).
+                Prefer datasheet max.
 
         config NAND_FLASH_GENERIC_T_PROG_US
             int "Generic: page program time (us)"
@@ -96,7 +97,8 @@ menu "SPI NAND Flash configuration"
             help
                 Page program busy time (t_PROG). Used for Kconfig geometry, and when
                 a CRC-valid ONFI page leaves tPROG at 0. A non-zero ONFI tPROG is kept.
-                nand_wait_for_ready() times out at 10x this value. Prefer datasheet max.
+                Used to pace nand_wait_for_ready() (not the hang bound; hang is a fixed 400 ms).
+                Prefer datasheet max.
 
         config NAND_FLASH_GENERIC_T_BERS_US
             int "Generic: block erase time (us)"
@@ -105,7 +107,8 @@ menu "SPI NAND Flash configuration"
             help
                 Block erase busy time (t_BERS). Used for Kconfig geometry, and when
                 a CRC-valid ONFI page leaves tBERS at 0. A non-zero ONFI tBERS is kept.
-                nand_wait_for_ready() times out at 10x this value. Prefer datasheet max.
+                Used to pace nand_wait_for_ready() (not the hang bound; hang is a fixed 400 ms).
+                Prefer datasheet max.
 
         config NAND_FLASH_GENERIC_WRITE_ERASE_ENABLE
             bool "Allow program/erase on generic chip path"

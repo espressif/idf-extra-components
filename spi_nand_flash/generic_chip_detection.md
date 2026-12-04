@@ -23,7 +23,7 @@ Component config → SPI NAND Flash configuration:
 | `CONFIG_NAND_FLASH_GENERIC_CHIP_DETECTION` | `n` | Master gate (depends on BDL) |
 | `CONFIG_NAND_FLASH_GENERIC_GEOMETRY_*` | `0` | Parameter-page fallback (`0` = unset) |
 | `CONFIG_NAND_FLASH_GENERIC_NUM_PLANES` | `1` | Plane count (1–4). Default single-plane; `>1` enables plane-select. Set from datasheet — incorrect values corrupt column addressing |
-| `CONFIG_NAND_FLASH_GENERIC_T_*_US` | conservative | Timings for Kconfig geometry, and for an ONFI field that is 0. Non-zero ONFI timings are kept. Busy timeout is 10× this value |
+| `CONFIG_NAND_FLASH_GENERIC_T_*_US` | conservative | Timings for Kconfig geometry, and for an ONFI field that is 0. Non-zero ONFI timings are kept. Used to pace `nand_wait_for_ready()`; hang bound is a fixed 400 ms |
 | `CONFIG_NAND_FLASH_GENERIC_WRITE_ERASE_ENABLE` | `n` | Allow Flash BDL program/erase (requires on-die ECC bit confirmed) |
 
 > **Warning:** Enabling `CONFIG_NAND_FLASH_GENERIC_WRITE_ERASE_ENABLE`
