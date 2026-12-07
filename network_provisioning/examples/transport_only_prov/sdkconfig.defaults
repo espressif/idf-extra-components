@@ -1,0 +1,20 @@
+# Transport only: no network to provision, whatever the target offers.
+#
+# Selected explicitly rather than left to the Kconfig default, which only picks
+# NONE where the choice would otherwise be empty (ESP32-H2 with OpenThread off).
+# Wi-Fi is deliberately NOT disabled here: CONFIG_ESP_WIFI_ENABLED has no prompt
+# and follows the SoC, so a config file cannot clear it. Transport-only is
+# expressed by the network type, not by removing Wi-Fi from the build -- which is
+# also the real case, since a Sidewalk node on an ESP32-C6 has Wi-Fi silicon and
+# simply never provisions it.
+CONFIG_NETWORK_PROV_NETWORK_TYPE_NONE=y
+CONFIG_OPENTHREAD_ENABLED=n
+
+# Enable Bluetooth and NimBLE stack (default for RISC-V targets)
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+
+## For Bluedroid as binary is larger than default size
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_PARTITION_TABLE_FILENAME="partitions.csv"
