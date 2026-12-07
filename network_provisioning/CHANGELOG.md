@@ -1,3 +1,29 @@
+# 1.5.0 (8-December-2026)
+
+- Add `NETWORK_PROV_NETWORK_TYPE_NONE`, a third network type for a data
+  transport that reuses the provisioning session but has no Wi-Fi or Thread
+  network to provision, such as Amazon Sidewalk over Bluetooth LE. The manager
+  registers `prov-session`, `proto-ver` and the application's own endpoints and
+  nothing else: `prov-config`, `prov-scan` and `prov-ctrl` are not compiled in,
+  no `esp_wifi_*` or OpenThread call is made, and no provisioning state machine
+  runs, so `NETWORK_PROV_END` is never emitted.
+- Session-only behaviour is implied by that network type, so
+  `network_prov_mgr_config_t::mode` is ignored and `network_prov_mgr_get_mode()`
+  always reports `NETWORK_PROV_MODE_SESSION_ONLY`.
+- `network_prov_mgr_enable_provisioning()` returns `ESP_ERR_NOT_SUPPORTED` under
+  `NETWORK_PROV_NETWORK_TYPE_NONE`: with no network to provision, the endpoints
+  it would add have no handler that could succeed.
+- The `NETWORK_PROV_NETWORK_TYPE` choice now defaults to `NONE` on a target with
+  neither Wi-Fi nor OpenThread enabled, where it previously had no satisfiable
+  entry. Wi-Fi and Thread still take precedence wherever they apply.
+- Add the `transport_only_prov` example, which also gives CI its first build
+  with neither network type defined.
+- `esp_prov` can talk to a device that has no `prov-config` endpoint. The
+  Bluetooth LE client no longer requires that endpoint before it will use the
+  endpoint table it discovered, and the tool now stops after the
+  `--custom_data` exchange instead of going on to a Wi-Fi scan such a device
+  cannot serve.
+
 # 1.4.0 (14-October-2026)
 
 - Add `NETWORK_PROV_MODE_SESSION_ONLY`, selected through the new `mode` field
