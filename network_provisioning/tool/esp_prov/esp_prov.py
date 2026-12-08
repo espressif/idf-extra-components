@@ -75,8 +75,12 @@ async def get_transport(sel_transport, service_name, ble_adapter=transport.DEFAU
             # in which case, the automated discovery will fail and the client
             # will fallback to using the provided UUIDs instead
             nu_lookup = {'prov-session': 'ff51', 'prov-config': 'ff52', 'proto-ver': 'ff53'}
+            # prov-config is absent on a device with no network to provision
+            # (CONFIG_NETWORK_PROV_NETWORK_TYPE_NONE), so only the session and
+            # version endpoints are required for the discovered table to be used.
             tp = transport.Transport_BLE(service_uuid='021a9004-0382-4aea-bff4-6b3f1c5adfb4',
-                                         nu_lookup=nu_lookup, ble_adapter=ble_adapter)
+                                         nu_lookup=nu_lookup, ble_adapter=ble_adapter,
+                                         required_names=['prov-session', 'proto-ver'])
             await tp.connect(devname=service_name)
         elif (sel_transport == 'console'):
             tp = transport.Transport_Console()
@@ -682,7 +686,18 @@ async def main():
 
             await wait_thread_connected(obj_transport, obj_security)
         else:
-            if not await has_capability(obj_transport, 'wifi_prov'):
+            # No prov-config endpoint means there is no network to provision: the
+            # device only borrows the session for its own endpoints. A transport that
+            # cannot enumerate the device's endpoints answers None; proto-ver decides
+            # then, where a device with a network to provision advertises wifi_prov.
+            # thread_prov is already ruled out by the branch above.
+            has_prov_config = obj_transport.has_endpoint('prov-config')
+            if has_prov_config is None:
+                transport_only = not await has_capability(obj_transport, 'wifi_prov')
+            else:
+                transport_only = not has_prov_config
+
+            if not transport_only and not await has_capability(obj_transport, 'wifi_prov'):
                 print('Use wifi_provisioning for device without "wifi_prov" capabilities')
                 print('The device might be using previous wifi_provisioning in ESP-IDF')
 
@@ -701,6 +716,13 @@ async def main():
                 if not await custom_data(obj_transport, obj_security, args.custom_data):
                     raise RuntimeError('Error in custom data')
                 print('==== Custom data sent successfully ====')
+
+            if transport_only:
+                if args.ssid != '':
+                    print('\n---- This device has no network to provision; --ssid cannot be applied ----')
+                    sys.exit(1)
+                print('\n==== Device has no network to provision, nothing further to do ====')
+                sys.exit()
 
             if args.ssid == '':
                 if not await has_capability(obj_transport, 'wifi_scan'):
