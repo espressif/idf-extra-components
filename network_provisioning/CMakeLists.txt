@@ -4,16 +4,20 @@ if(${target} STREQUAL "linux")
     return() # This component is not supported by the POSIX/Linux simulator
 endif()
 
-set(srcs "src/network_config.c"
+set(srcs "src/manager.c"
+        "src/scheme_console.c")
+
+if(NOT CONFIG_NETWORK_PROV_NETWORK_TYPE_NONE)
+    list(APPEND srcs
+        "src/network_config.c"
         "src/network_scan.c"
         "src/network_ctrl.c"
-        "src/manager.c"
         "src/handlers.c"
-        "src/scheme_console.c"
         "proto-c/network_config.pb-c.c"
         "proto-c/network_scan.pb-c.c"
         "proto-c/network_ctrl.pb-c.c"
         "proto-c/network_constants.pb-c.c")
+endif()
 
 if((CONFIG_ESP_WIFI_ENABLED OR CONFIG_ESP_WIFI_REMOTE_ENABLED) AND CONFIG_ESP_WIFI_SOFTAP_SUPPORT)
     list(APPEND srcs "src/scheme_softap.c")

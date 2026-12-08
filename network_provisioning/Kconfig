@@ -4,6 +4,8 @@ menu "Network Provisioning Manager"
         prompt "Network Type"
         default NETWORK_PROV_NETWORK_TYPE_WIFI if (ESP_WIFI_ENABLED || ESP_WIFI_REMOTE_ENABLED)
         default NETWORK_PROV_NETWORK_TYPE_THREAD if !ESP_WIFI_ENABLE && OPENTHREAD_ENABLED
+        default NETWORK_PROV_NETWORK_TYPE_NONE if !(ESP_WIFI_ENABLED || ESP_WIFI_REMOTE_ENABLED) && \
+            !OPENTHREAD_ENABLED
 
         config NETWORK_PROV_NETWORK_TYPE_WIFI
             bool "Network Type - Wi-Fi"
@@ -12,6 +14,30 @@ menu "Network Provisioning Manager"
         config NETWORK_PROV_NETWORK_TYPE_THREAD
             bool "Network Type - Thread"
             depends on OPENTHREAD_ENABLED
+
+        config NETWORK_PROV_NETWORK_TYPE_NONE
+            bool "Network Type - None (transport only; e.g. Amazon Sidewalk over BLE)"
+            help
+                Build the manager for a data transport that has no Wi-Fi or Thread
+                network to provision.
+
+                This is NETWORK_PROV_MODE_SESSION_ONLY with the Wi-Fi/Thread code
+                compiled out rather than merely left idle. The manager brings up the
+                transport, the prov-session (SEC2/PoP) and any endpoints registered
+                with network_prov_mgr_endpoint_register(). The manager itself makes
+                no esp_wifi_* or OpenThread call - no wifi/thread endpoints,
+                capabilities or state machine - though a scheme still can:
+                network_prov_scheme_softap brings up SoftAP of its own accord, so use
+                network_prov_scheme_ble. prov-config, prov-scan and prov-ctrl are
+                never registered, and network_prov_mgr_enable_provisioning()
+                returns ESP_ERR_NOT_SUPPORTED.
+
+                Session-only is implied, so network_prov_mgr_config_t::mode is
+                ignored and network_prov_mgr_get_mode() always reports
+                NETWORK_PROV_MODE_SESSION_ONLY.
+
+                Intended for a BLE data transport such as Amazon Sidewalk, which
+                reuses the provisioning session but provisions no network of its own.
 
     endchoice
 

@@ -1,0 +1,37 @@
+menu "Example Configuration"
+
+    config EXAMPLE_PROV_TRANSPORT_BLE
+        bool
+        default y
+        select BT_ENABLED
+        # Capability, not a chip list: every Bluetooth LE capable target is
+        # supported, including ones added after this example was written.
+        depends on SOC_BT_SUPPORTED
+        help
+            This example uses BLE transport exclusively.
+
+    choice EXAMPLE_PROV_SECURITY_VERSION
+        bool "Protocomm security version"
+        default EXAMPLE_PROV_SECURITY_VERSION_2
+        help
+            Network provisioning component offers 3 security versions.
+            The example offers a choice between security version 1 and 2.
+
+        config EXAMPLE_PROV_SECURITY_VERSION_1
+            bool "Security version 1"
+            select ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_1
+
+        config EXAMPLE_PROV_SECURITY_VERSION_2
+            bool "Security version 2"
+            select ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_2
+    endchoice
+
+    config EXAMPLE_PROV_USING_BLUEDROID
+        bool
+        depends on (BT_BLUEDROID_ENABLED && (IDF_TARGET_ESP32C3 || IDF_TARGET_ESP32S3))
+        select BT_BLE_42_FEATURES_SUPPORTED
+        default y
+        help
+            This enables BLE 4.2 features for Bluedroid.
+
+endmenu

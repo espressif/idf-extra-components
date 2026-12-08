@@ -620,6 +620,10 @@ esp_err_t network_prov_mgr_set_app_info(const char *label, const char *version,
  * Has no effect (returns ESP_OK) in NETWORK_PROV_MODE_FULL, since
  * provisioning is always enabled in that mode.
  *
+ * Not available when the network type is NONE
+ * (CONFIG_NETWORK_PROV_NETWORK_TYPE_NONE): there is no network to provision,
+ * so this returns ESP_ERR_NOT_SUPPORTED and registers nothing.
+ *
  * Must be called while the manager is in the idle state (after init, before
  * start_provisioning). Once the transport has been started, or is being kept
  * alive after a stop, it is too late: deinit() and init() again first.
@@ -628,6 +632,7 @@ esp_err_t network_prov_mgr_set_app_info(const char *label, const char *version,
  *  - ESP_OK              : Success
  *  - ESP_ERR_INVALID_STATE : Manager not initialized, already started, or the
  *                            transport from an earlier session is still alive
+ *  - ESP_ERR_NOT_SUPPORTED : Built with CONFIG_NETWORK_PROV_NETWORK_TYPE_NONE
  */
 esp_err_t network_prov_mgr_enable_provisioning(void);
 
