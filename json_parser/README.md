@@ -31,6 +31,9 @@ Files
   `json_arr_get_val_tok()` return the token of a value so its text can be
   read in place, without a copy; a string token with no backslash is already
   its decoded value.
+- **Return values** — functions that return an `int` return `OS_SUCCESS` (0) on
+  success and `OS_FAIL` (-1) on failure. `json_obj_get_val_tok()` and
+  `json_arr_get_val_tok()` return a token pointer, or `NULL` on failure.
 
 # Tests
 
