@@ -43,7 +43,8 @@ extern "C"
  * up. When an
  * object repeats a name, the first occurrence is used. Numbers that do not
  * fit the requested type fail instead of wrapping. Booleans are only true
- * and false; use *_get_null() to test for null.
+ * and false; use *_get_null() to test for null. All functions that return an
+ * int return OS_SUCCESS (0) on success and OS_FAIL (-1) on failure.
  */
 
 typedef jsmn_parser json_parser_t;
