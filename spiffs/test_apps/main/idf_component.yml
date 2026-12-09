@@ -1,0 +1,4 @@
+dependencies:
+  espressif/spiffs:
+    version: "*"
+    override_path: "../../"
