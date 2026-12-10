@@ -18,7 +18,6 @@
 
 #include "esp_soem.h"
 
-
 #define ETH_LINK_UP_BIT             BIT0
 
 #define LIMIT_PRT_NUM_OD_OBJ        32
@@ -29,11 +28,18 @@
 #define PDO_THREAD_STACK_SIZE       4096
 #define WKC_LOG_INTERVAL_CYCLES     100U /* 100 × 10 ms = 1 s */
 
-#define SLAVE_IDX_PDO_TEST          1U
+#define EXAMPLE_IO_SLAVE_IDX        1U /* Slave used for the device-specific DIN/DOUT demo logic.
+                                          Please select a slave with this fixed PDO layout:
+                                          outputs[0..1] map DOUT1..16, and inputs[0..1] map DIN1..16. */
 #define SLAVE_DOUT_CHANNEL_COUNT    16U
 #define SLAVE_DOUT_ENABLED_MASK     UINT16_C(0xffff)
 #define DOUT_STEP_INTERVAL_CYCLES   10U /* 10 × 10 ms = 100 ms */
 #define SLAVE_DIN_CHANNEL_COUNT     16U
+
+#define MBX_HANDLER_WORK_LIMIT      4 /* Maximum mailbox operations per PDO cycle. */
+
+#define APP_THREAD_STACK_SIZE       4096
+#define APP_SDO_DELAY_US            1000000U /* Delay after scanning all CoE/SDO slaves. */
 
 static const char *TAG = "ecat_coe";
 static EventGroupHandle_t s_eth_events;
@@ -41,6 +47,7 @@ static ecx_contextt *s_ecat_ctx; /* SOEM allocates the context from the heap dur
 static uint8_t s_iomap[ECAT_IOMAP_SIZE];
 static int s_expected_wkc;
 static OSAL_THREAD_HANDLE s_pdo_thread;
+static OSAL_THREAD_HANDLE s_app_thread; /* Non-real-time. */
 
 static void eth_event_handler(void *arg, esp_event_base_t event_base,
                               int32_t event_id, void *event_data)
@@ -238,26 +245,30 @@ static void example_log_soem_errors(void)
     }
 }
 
-static esp_err_t example_read_od_u32(uint16_t slave_idx, uint16_t od_idx, uint8_t od_subidx, uint32_t *out_value)
+/* Read a fixed-size OD entry through normal SDO Upload.
+   size is the expected entry data size. ecx_SDOread() stores the actual
+   received size in size_ret, and this helper reports a size mismatch.
+   out_data contains raw EtherCAT byte order; the caller must apply etohs(),
+   etohl(), or etohll() when interpreting multi-byte scalar values. */
+static esp_err_t example_read_od(uint16_t slave_idx, uint16_t od_idx, uint8_t od_subidx,
+                                 int size, void *out_data)
 {
-    if (out_value == NULL) {
+    if ((out_data == NULL) || (size <= 0)) {
         return ESP_ERR_INVALID_ARG;
     }
-    uint32_t raw_value = 0;
-    int size = sizeof(raw_value);
+
+    int size_ret = size;
     int wkc = ecx_SDOread(s_ecat_ctx, slave_idx, od_idx, od_subidx,
-                          FALSE, &size, &raw_value, EC_TIMEOUTRXM);
+                          FALSE, &size_ret, out_data, EC_TIMEOUTRXM);
     if (wkc <= 0) {
         ESP_LOGE(TAG, "Slave %u: SDO 0x%04x:%02x read failed, WKC=%d", slave_idx, od_idx, od_subidx, wkc);
         example_log_soem_errors();
         return ESP_FAIL;
     }
-    if (size != (int)sizeof(raw_value)) {
-        ESP_LOGE(TAG, "Slave %u: SDO 0x%04x:%02x returned unexpected size=%d, expected=%u",
-                 slave_idx, od_idx, od_subidx, size, (unsigned)sizeof(raw_value));
+    if (size_ret != size) {
+        ESP_LOGE(TAG, "Slave %u: SDO 0x%04x:%02x returned size=%d, expected=%d", slave_idx, od_idx, od_subidx, size_ret, size);
         return ESP_ERR_INVALID_SIZE;
     }
-    *out_value = etohl(raw_value);
     return ESP_OK;
 }
 
@@ -326,16 +337,19 @@ static esp_err_t example_validate_coe_sdo(void)
 
         ESP_LOGI(TAG, "Slave %u: reading mandatory OD item-in-object via normal SDO Upload...", slave_idx);
         uint32_t device_type = 0;
-        err = example_read_od_u32(slave_idx, 0x1000, 0x00, &device_type);
+        err = example_read_od(slave_idx, 0x1000, 0x00, sizeof(device_type), &device_type);
         if (err != ESP_OK) {
             return err;
         }
+        device_type = etohl(device_type);
         ESP_LOGI(TAG, "Slave %u: SDO 0x1000:00 Device Type=0x%08" PRIx32, slave_idx, device_type);
+
         uint32_t product_code = 0;
-        err = example_read_od_u32(slave_idx, 0x1018, 0x02, &product_code);
+        err = example_read_od(slave_idx, 0x1018, 0x02, sizeof(product_code), &product_code);
         if (err != ESP_OK) {
             return err;
         }
+        product_code = etohl(product_code);
         ESP_LOGI(TAG, "Slave %u: SDO 0x1018:02 Product Code=0x%08" PRIx32, slave_idx, product_code);
     }
     if (!has_sdo_slave) {
@@ -423,6 +437,8 @@ static esp_err_t example_request_state_op(void)
     osal_timert deadline;
     osal_timer_start(&deadline, EC_TIMEOUTSTATE);
     while (!osal_timer_is_expired(&deadline)) {
+        /* Strict cycle timing is not required here; just keep feeding valid PDOs
+           and verify successful communication before each state check. */
         (void)ecx_send_processdata(s_ecat_ctx);
         wkc = ecx_receive_processdata(s_ecat_ctx, EC_TIMEOUTRET);
 
@@ -462,18 +478,17 @@ static void example_run_cyclic_pdo(void)
     uint16_t dout_pattern = UINT16_C(0x0001);
     bool din_inited = false;
     uint16_t din_prev = 0;
-    ec_slavet *slv_test = &s_ecat_ctx->slavelist[SLAVE_IDX_PDO_TEST];
     ESP_ERROR_CHECK(
-        (slv_test->outputs != NULL) &&
-        (slv_test->Obits >= SLAVE_DOUT_CHANNEL_COUNT) &&
-        (slv_test->Ostartbit == 0) &&
-        (slv_test->inputs != NULL) &&
-        (slv_test->Ibits >= SLAVE_DIN_CHANNEL_COUNT) &&
-        (slv_test->Istartbit == 0)
+        (EXAMPLE_IO_SLAVE_IDX > 0U) && (EXAMPLE_IO_SLAVE_IDX <= (uint16_t)s_ecat_ctx->slavecount)
+        ? ESP_OK : ESP_ERR_NOT_FOUND);
+    ec_slavet *io_slave = &s_ecat_ctx->slavelist[EXAMPLE_IO_SLAVE_IDX];
+    ESP_ERROR_CHECK(
+        (io_slave->outputs != NULL) && (io_slave->Obits >= SLAVE_DOUT_CHANNEL_COUNT) && (io_slave->Ostartbit == 0) &&
+        (io_slave->inputs != NULL) && (io_slave->Ibits >= SLAVE_DIN_CHANNEL_COUNT) && (io_slave->Istartbit == 0)
         ? ESP_OK : ESP_ERR_INVALID_STATE);
 
     ESP_LOGI(TAG, "Cyclic PDO started: period=%u us, expected WKC=%d...", PDO_CYCLE_PERIOD_US, s_expected_wkc);
-    ESP_LOGI(TAG, "Slave %u DOUT running light started: DO1 -> DO16...", SLAVE_IDX_PDO_TEST);
+    ESP_LOGI(TAG, "Slave %u DOUT running light started: DO1 -> DO16...", EXAMPLE_IO_SLAVE_IDX);
 
     (void)ecx_send_processdata(s_ecat_ctx); /* Prime the receive/send pipeline. */
     while (true) {
@@ -495,15 +510,16 @@ static void example_run_cyclic_pdo(void)
                 fail_cnt = 0;
             }
 
-            uint16_t din_now = (uint16_t)slv_test->inputs[0] | ((uint16_t)slv_test->inputs[1] << 8); /* Byte 0: DIN1..DIN8; Byte 1: DIN9..DIN16. */
-
+            /* User-customizable application logic.
+               Example behavior: DIN edge logging. */
+            uint16_t din_now = (uint16_t)io_slave->inputs[0] | ((uint16_t)io_slave->inputs[1] << 8); /* Byte 0: DIN1..DIN8; Byte 1: DIN9..DIN16. */
             if (!din_inited) {
-                ESP_LOGI(TAG, "Slave %u DIN initial value=0x%04x", SLAVE_IDX_PDO_TEST, (unsigned int)din_now);
+                ESP_LOGI(TAG, "Slave %u DIN initial value=0x%04x", EXAMPLE_IO_SLAVE_IDX, (unsigned int)din_now);
                 din_prev = din_now;
                 din_inited = true;
             } else {
                 if ((uint16_t)(din_now ^ din_prev) != 0U) {
-                    ESP_LOGI(TAG, "Slave %u DIN changed: value=0x%04x", SLAVE_IDX_PDO_TEST, (unsigned int)din_now);
+                    ESP_LOGI(TAG, "Slave %u DIN changed: value=0x%04x", EXAMPLE_IO_SLAVE_IDX, (unsigned int)din_now);
                     din_prev = din_now;
                 }
             }
@@ -514,10 +530,14 @@ static void example_run_cyclic_pdo(void)
             }
         }
 
-        /* Move one active DOUT from channel 1 through channel 16. */
+        /* Cyclically handle mailbox messages through PDO thread. */
+        (void)ecx_mbxhandler(s_ecat_ctx, ECAT_GROUP_IDX, MBX_HANDLER_WORK_LIMIT);
+
+        /* User-customizable application logic.
+           Example behavior: DOUT running light, move one active DOUT from channel 1 through channel 16. */
         if ((cycle % DOUT_STEP_INTERVAL_CYCLES) == 0U) {
-            slv_test->outputs[0] = (uint8_t)(dout_pattern & UINT16_C(0x00ff));
-            slv_test->outputs[1] = (uint8_t)(dout_pattern >> 8);
+            io_slave->outputs[0] = (uint8_t)(dout_pattern & UINT16_C(0x00ff));
+            io_slave->outputs[1] = (uint8_t)(dout_pattern >> 8);
 
             dout_pattern = (uint16_t)((dout_pattern << 1) & SLAVE_DOUT_ENABLED_MASK);
             if (dout_pattern == 0U) {
@@ -526,6 +546,35 @@ static void example_run_cyclic_pdo(void)
         }
 
         (void)ecx_send_processdata(s_ecat_ctx);
+    }
+}
+
+/* Non-real-time user application thread.
+   Demonstrates blocking SDO access while the PDO thread advances mailbox communication. */
+static OSAL_THREAD_FUNC example_app_thread(void *arg)
+{
+    (void)arg;
+    uint32_t succ_cnt = 0;
+
+    ESP_LOGI(TAG, "User application thread started; running CoE/SDO access alongside cyclic PDO...");
+    while (true) {
+        for (uint16_t slave_idx = 1; slave_idx <= s_ecat_ctx->slavecount; slave_idx++) {
+            const ec_slavet *slave = &s_ecat_ctx->slavelist[slave_idx];
+            if (!(slave->mbx_proto & ECT_MBXPROT_COE) || !(slave->CoEdetails & ECT_COEDET_SDO)) {
+                continue;
+            }
+
+            uint8_t error_register = 0;
+            esp_err_t err = example_read_od(slave_idx, 0x1001, 0x00, sizeof(error_register), &error_register);
+            if (err != ESP_OK) {
+                continue; /* The helper has already logged the failure. */
+            }
+            succ_cnt++;
+            ESP_LOGI(TAG, "Concurrent SDO read succeeded: slave=%u, 0x1001:00 Error Register=0x%02x, total successes=%" PRIu32,
+                     slave_idx, (unsigned)error_register, succ_cnt);
+        }
+
+        (void)osal_usleep(APP_SDO_DELAY_US);
     }
 }
 
@@ -539,6 +588,10 @@ static OSAL_THREAD_FUNC_RT example_pdo_thread(void *arg)
     }
 
     ESP_ERROR_CHECK(example_request_state_op());
+
+    int err = osal_thread_create(&s_app_thread, APP_THREAD_STACK_SIZE,
+                                 &example_app_thread, NULL);
+    ESP_ERROR_CHECK(err == 1 ? ESP_OK : ESP_FAIL);
 
     example_run_cyclic_pdo();
 }
@@ -598,17 +651,30 @@ void app_main(void)
         /* Print constructed iomap info. */
     example_print_iomap_info(iomap_size);
 
+        /* Add all CoE slaves to cyclic mailbox handler */
+    ESP_LOGI(TAG, "Enabling cyclic mailbox handling for CoE SDO slaves...");
+    for (uint16_t slave_idx = 1; slave_idx <= s_ecat_ctx->slavecount; slave_idx++) {
+        const ec_slavet *slave = &s_ecat_ctx->slavelist[slave_idx];
+
+        if (!(slave->mbx_proto & ECT_MBXPROT_COE) || !(slave->CoEdetails & ECT_COEDET_SDO)) {
+            continue;
+        }
+
+        ESP_ERROR_CHECK(ecx_slavembxcyclic(s_ecat_ctx, slave_idx) == 1 ? ESP_OK : ESP_ERR_INVALID_STATE);
+        ESP_LOGI(TAG, "Slave %u added to cyclic mailbox handling!", slave_idx);
+    }
+
         /* Request for SAFE-OP by hand and confirm it.
            Entering SAFE-OP makes each slave validate its process-data SM and FMMU configuration. */
     ESP_LOGI(TAG, "Manually requesting SAFE-OP state transition...");
     ESP_ERROR_CHECK(example_request_state(0, EC_STATE_SAFE_OP));
     ESP_LOGI(TAG, "All slaves reached SAFE-OP!");
 
-    /* stage6: Start the sole PDO RT thread.
-       It owns the OP transition and all subsequent EtherCAT transactions. */
+    /* stage6: Start the PDO RT thread. It owns the OP transition and cyclic network servicing.
+       After reaching OP, it starts the non-real-time user application thread. */
     int thread_created = osal_thread_create_rt(&s_pdo_thread, PDO_THREAD_STACK_SIZE,
                                                &example_pdo_thread, NULL);
     ESP_ERROR_CHECK(thread_created == 1 ? ESP_OK : ESP_FAIL);
 
-    /* app_main returns; the PDO RT thread now owns all EtherCAT transactions. */
+    /* app_main returns; the PDO and user application threads continue running. */
 }
