@@ -24,16 +24,16 @@
 #define STATE_REQ_CHECK_POLL_MS     10
 #define ECAT_GROUP_IDX              0 /* SOEM group 0, mapped as all slaves. */
 #define ECAT_IOMAP_SIZE             4096
-#define PDO_CYCLE_PERIOD_US         10000U
+#define PDO_CYCLE_PERIOD_US         1000U /* 1 ms scheduling requires CONFIG_FREERTOS_HZ=1000. */
 #define PDO_THREAD_STACK_SIZE       4096
-#define WKC_LOG_INTERVAL_CYCLES     100U /* 100 × 10 ms = 1 s */
+#define WKC_LOG_INTERVAL_CYCLES     1000U /* 1s */
 
 #define EXAMPLE_IO_SLAVE_IDX        1U /* Slave used for the device-specific DIN/DOUT demo logic.
                                           Please select a slave with this fixed PDO layout:
                                           outputs[0..1] map DOUT1..16, and inputs[0..1] map DIN1..16. */
 #define SLAVE_DOUT_CHANNEL_COUNT    16U
 #define SLAVE_DOUT_ENABLED_MASK     UINT16_C(0xffff)
-#define DOUT_STEP_INTERVAL_CYCLES   10U /* 10 × 10 ms = 100 ms */
+#define DOUT_STEP_INTERVAL_CYCLES   100U /* 100ms */
 #define SLAVE_DIN_CHANNEL_COUNT     16U
 
 #define MBX_HANDLER_WORK_LIMIT      4 /* Maximum mailbox operations per PDO cycle. */
@@ -195,9 +195,9 @@ static void example_print_slaves_bringup_info(void)
         if (has_siicat30) {
             if (slave->mbx_proto & ECT_MBXPROT_COE) {
                 ESP_LOGI(TAG, "CoE details: 0x%02x%s%s%s", slave->CoEdetails,
-                    (slave->CoEdetails & ECT_COEDET_SDO) ? " <SDO>" : "",
-                    (slave->CoEdetails & ECT_COEDET_SDOINFO) ? " <SDO Info>" : "",
-                    (slave->CoEdetails & ECT_COEDET_SDOCA) ? " <Complete Access>" : "");
+                         (slave->CoEdetails & ECT_COEDET_SDO) ? " <SDO>" : "",
+                         (slave->CoEdetails & ECT_COEDET_SDOINFO) ? " <SDO Info>" : "",
+                         (slave->CoEdetails & ECT_COEDET_SDOCA) ? " <Complete Access>" : "");
             }
             if (slave->mbx_proto & ECT_MBXPROT_FOE) {
                 ESP_LOGI(TAG, "FoE details: 0x%02x", slave->FoEdetails);
@@ -294,9 +294,9 @@ static esp_err_t example_enumerate_od(uint16_t slave_idx)
     if (print_obj_cnt > LIMIT_PRT_NUM_OD_OBJ) {
         print_obj_cnt = LIMIT_PRT_NUM_OD_OBJ;
         ESP_LOGI(TAG,
-            "Slave %u: printing only the first %u OD objects; "
-            "%u additional objects are omitted from the log to avoid excessive console output",
-            slave_idx, (unsigned)print_obj_cnt, (unsigned)(od_list->Entries - LIMIT_PRT_NUM_OD_OBJ));
+                 "Slave %u: printing only the first %u OD objects; "
+                 "%u additional objects are omitted from the log to avoid excessive console output",
+                 slave_idx, (unsigned)print_obj_cnt, (unsigned)(od_list->Entries - LIMIT_PRT_NUM_OD_OBJ));
     }
 
     for (uint16_t obj = 0; obj < print_obj_cnt; obj++) {
@@ -472,7 +472,6 @@ static void example_run_cyclic_pdo(void)
     ec_timet cycle_gap;
     osal_timespec_from_usec(PDO_CYCLE_PERIOD_US, &cycle_gap);
     ec_timet cycle_next;
-    osal_get_monotonic_time(&cycle_next);
     uint32_t cycle = 0;
     uint32_t fail_cnt = 0;
     uint16_t dout_pattern = UINT16_C(0x0001);
@@ -490,6 +489,7 @@ static void example_run_cyclic_pdo(void)
     ESP_LOGI(TAG, "Cyclic PDO started: period=%u us, expected WKC=%d...", PDO_CYCLE_PERIOD_US, s_expected_wkc);
     ESP_LOGI(TAG, "Slave %u DOUT running light started: DO1 -> DO16...", EXAMPLE_IO_SLAVE_IDX);
 
+    osal_get_monotonic_time(&cycle_next);
     (void)ecx_send_processdata(s_ecat_ctx); /* Prime the receive/send pipeline. */
     while (true) {
         osal_timespecadd(&cycle_next, &cycle_gap, &cycle_next);
@@ -610,7 +610,7 @@ void app_main(void)
     ESP_ERROR_CHECK(example_eth_init(&eth_handle));
     ESP_ERROR_CHECK(esp_eth_start(eth_handle));
 
-        /* Wait up to 10 seconds for the physical Ethernet link. */
+    /* Wait up to 10 seconds for the physical Ethernet link. */
     EventBits_t bits = xEventGroupWaitBits(s_eth_events, ETH_LINK_UP_BIT,
                                            pdFALSE, pdTRUE, pdMS_TO_TICKS(10000));
     ESP_ERROR_CHECK((bits & ETH_LINK_UP_BIT) != 0 ? ESP_OK : ESP_ERR_TIMEOUT);
@@ -627,10 +627,10 @@ void app_main(void)
     ESP_ERROR_CHECK(slave_cnt > 0 ? ESP_OK : ESP_FAIL);
     ESP_LOGI(TAG, "%d EtherCAT slave(s) found", slave_cnt);
 
-        /* Print slave's bring-up info. */
+    /* Print slave's bring-up info. */
     example_print_slaves_bringup_info();
 
-        /* Request for PRE-OP by hand and confirm it. Slave index zero is SOEM's broadcast entry. */
+    /* Request for PRE-OP by hand and confirm it. Slave index zero is SOEM's broadcast entry. */
     ESP_LOGI(TAG, "Manually requesting PRE-OP state transition...");
     ESP_ERROR_CHECK(example_request_state(0, EC_STATE_PRE_OP));
     ESP_LOGI(TAG, "All slaves reached PRE-OP!");
@@ -648,10 +648,10 @@ void app_main(void)
     ESP_ERROR_CHECK((group->Obytes + group->Ibytes) > 0 ? ESP_OK : ESP_ERR_NOT_FOUND);
     s_expected_wkc = (group->outputsWKC * 2) + group->inputsWKC; /* LRW WKC: each output write contributes 2, each input read contributes 1. */
 
-        /* Print constructed iomap info. */
+    /* Print constructed iomap info. */
     example_print_iomap_info(iomap_size);
 
-        /* Add all CoE slaves to cyclic mailbox handler */
+    /* Add all CoE slaves to cyclic mailbox handler */
     ESP_LOGI(TAG, "Enabling cyclic mailbox handling for CoE SDO slaves...");
     for (uint16_t slave_idx = 1; slave_idx <= s_ecat_ctx->slavecount; slave_idx++) {
         const ec_slavet *slave = &s_ecat_ctx->slavelist[slave_idx];
@@ -664,8 +664,8 @@ void app_main(void)
         ESP_LOGI(TAG, "Slave %u added to cyclic mailbox handling!", slave_idx);
     }
 
-        /* Request for SAFE-OP by hand and confirm it.
-           Entering SAFE-OP makes each slave validate its process-data SM and FMMU configuration. */
+    /* Request for SAFE-OP by hand and confirm it.
+       Entering SAFE-OP makes each slave validate its process-data SM and FMMU configuration. */
     ESP_LOGI(TAG, "Manually requesting SAFE-OP state transition...");
     ESP_ERROR_CHECK(example_request_state(0, EC_STATE_SAFE_OP));
     ESP_LOGI(TAG, "All slaves reached SAFE-OP!");

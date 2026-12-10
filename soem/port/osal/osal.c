@@ -7,7 +7,6 @@
 #include "osal.h"
 #include <stdlib.h>
 #include <sys/time.h>
-#include "esp_rom_sys.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -80,10 +79,15 @@ boolean osal_timer_is_expired(osal_timert *self)
     return osal_timespeccmp(&now, &self->stop_time, >=) ? TRUE : FALSE; /* macro. */
 }
 
-/* Sleep until a specific absolute timepoint(deadline) given by @param ts.
-   Internally convert into us and FreeRTOS tick number.
-   Use FreeRTOS blocking delay for whole ticks and busy-wait for remaining sub-tick interval.
-   Each busy-wait step limited to max 1ms, will re-read monotonic time. */
+/* Sleep until a specific absolute timepoint given by @param ts.
+   Convert every positive remaining interval to FreeRTOS ticks and recheck
+   the monotonic deadline after each wake-up.
+   Notes:
+   - This ESP-IDF port intentionally provides no sub-tick scheduling
+     precision. Positive remaining intervals are rounded up to RTOS ticks
+     to avoid busy-waiting and starving the Idle task.
+   - For periodic scheduling, establish the schedule baseline after all
+     one-time setup is complete to avoid starting with expired deadlines. */
 int osal_monotonic_sleep(ec_timet *ts)
 {
     const int64_t target_usec = timespec_to_usec(ts);
@@ -96,15 +100,9 @@ int osal_monotonic_sleep(ec_timet *ts)
             return 0;
         }
 
-        if (remaining_usec >= tick_usec) {
-            TickType_t ticks = (TickType_t)(remaining_usec / tick_usec);
-            vTaskDelay(ticks);
-            continue;
-        }
+        TickType_t ticks = (TickType_t)((remaining_usec + tick_usec - 1) / tick_usec);
 
-        uint32_t busy_usec = (remaining_usec > 1000)
-                             ? 1000 : (uint32_t)remaining_usec;
-        esp_rom_delay_us(busy_usec);
+        vTaskDelay(ticks);
     }
 }
 
