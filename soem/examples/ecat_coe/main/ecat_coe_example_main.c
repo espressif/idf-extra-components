@@ -18,6 +18,8 @@
 
 #include "esp_soem.h"
 
+#include "ecat_coe_example_app.h"
+
 #define ETH_LINK_UP_BIT             BIT0
 
 #define LIMIT_PRT_NUM_OD_OBJ        32
@@ -27,14 +29,6 @@
 #define PDO_CYCLE_PERIOD_US         1000U /* 1 ms scheduling requires CONFIG_FREERTOS_HZ=1000. */
 #define PDO_THREAD_STACK_SIZE       4096
 #define WKC_LOG_INTERVAL_CYCLES     1000U /* 1s */
-
-#define EXAMPLE_IO_SLAVE_IDX        1U /* Slave used for the device-specific DIN/DOUT demo logic.
-                                          Please select a slave with this fixed PDO layout:
-                                          outputs[0..1] map DOUT1..16, and inputs[0..1] map DIN1..16. */
-#define SLAVE_DOUT_CHANNEL_COUNT    16U
-#define SLAVE_DOUT_ENABLED_MASK     UINT16_C(0xffff)
-#define DOUT_STEP_INTERVAL_CYCLES   100U /* 100ms */
-#define SLAVE_DIN_CHANNEL_COUNT     16U
 
 #define MBX_HANDLER_WORK_LIMIT      4 /* Maximum mailbox operations per PDO cycle. */
 
@@ -474,20 +468,8 @@ static void example_run_cyclic_pdo(void)
     ec_timet cycle_next;
     uint32_t cycle = 0;
     uint32_t fail_cnt = 0;
-    uint16_t dout_pattern = UINT16_C(0x0001);
-    bool din_inited = false;
-    uint16_t din_prev = 0;
-    ESP_ERROR_CHECK(
-        (EXAMPLE_IO_SLAVE_IDX > 0U) && (EXAMPLE_IO_SLAVE_IDX <= (uint16_t)s_ecat_ctx->slavecount)
-        ? ESP_OK : ESP_ERR_NOT_FOUND);
-    ec_slavet *io_slave = &s_ecat_ctx->slavelist[EXAMPLE_IO_SLAVE_IDX];
-    ESP_ERROR_CHECK(
-        (io_slave->outputs != NULL) && (io_slave->Obits >= SLAVE_DOUT_CHANNEL_COUNT) && (io_slave->Ostartbit == 0) &&
-        (io_slave->inputs != NULL) && (io_slave->Ibits >= SLAVE_DIN_CHANNEL_COUNT) && (io_slave->Istartbit == 0)
-        ? ESP_OK : ESP_ERR_INVALID_STATE);
 
     ESP_LOGI(TAG, "Cyclic PDO started: period=%u us, expected WKC=%d...", PDO_CYCLE_PERIOD_US, s_expected_wkc);
-    ESP_LOGI(TAG, "Slave %u DOUT running light started: DO1 -> DO16...", EXAMPLE_IO_SLAVE_IDX);
 
     osal_get_monotonic_time(&cycle_next);
     (void)ecx_send_processdata(s_ecat_ctx); /* Prime the receive/send pipeline. */
@@ -510,19 +492,8 @@ static void example_run_cyclic_pdo(void)
                 fail_cnt = 0;
             }
 
-            /* User-customizable application logic.
-               Example behavior: DIN edge logging. */
-            uint16_t din_now = (uint16_t)io_slave->inputs[0] | ((uint16_t)io_slave->inputs[1] << 8); /* Byte 0: DIN1..DIN8; Byte 1: DIN9..DIN16. */
-            if (!din_inited) {
-                ESP_LOGI(TAG, "Slave %u DIN initial value=0x%04x", EXAMPLE_IO_SLAVE_IDX, (unsigned int)din_now);
-                din_prev = din_now;
-                din_inited = true;
-            } else {
-                if ((uint16_t)(din_now ^ din_prev) != 0U) {
-                    ESP_LOGI(TAG, "Slave %u DIN changed: value=0x%04x", EXAMPLE_IO_SLAVE_IDX, (unsigned int)din_now);
-                    din_prev = din_now;
-                }
-            }
+            /* User-customizable application logic. Example strategy: DIN edge logging. */
+            example_app_snapshot_inputs(cycle);
 
             /* Log WKC status every second. */
             if ((cycle % WKC_LOG_INTERVAL_CYCLES) == 0) {
@@ -533,17 +504,8 @@ static void example_run_cyclic_pdo(void)
         /* Cyclically handle mailbox messages through PDO thread. */
         (void)ecx_mbxhandler(s_ecat_ctx, ECAT_GROUP_IDX, MBX_HANDLER_WORK_LIMIT);
 
-        /* User-customizable application logic.
-           Example behavior: DOUT running light, move one active DOUT from channel 1 through channel 16. */
-        if ((cycle % DOUT_STEP_INTERVAL_CYCLES) == 0U) {
-            io_slave->outputs[0] = (uint8_t)(dout_pattern & UINT16_C(0x00ff));
-            io_slave->outputs[1] = (uint8_t)(dout_pattern >> 8);
-
-            dout_pattern = (uint16_t)((dout_pattern << 1) & SLAVE_DOUT_ENABLED_MASK);
-            if (dout_pattern == 0U) {
-                dout_pattern = UINT16_C(0x0001);
-            }
-        }
+        /* User-customizable application logic. Example strategy: DOUT running light. */
+        example_app_prepare_outputs(cycle);
 
         (void)ecx_send_processdata(s_ecat_ctx);
     }
@@ -663,6 +625,9 @@ void app_main(void)
         ESP_ERROR_CHECK(ecx_slavembxcyclic(s_ecat_ctx, slave_idx) == 1 ? ESP_OK : ESP_ERR_INVALID_STATE);
         ESP_LOGI(TAG, "Slave %u added to cyclic mailbox handling!", slave_idx);
     }
+
+    /* Initialize the application control logic. */
+    ESP_ERROR_CHECK(example_app_init(s_ecat_ctx));
 
     /* Request for SAFE-OP by hand and confirm it.
        Entering SAFE-OP makes each slave validate its process-data SM and FMMU configuration. */

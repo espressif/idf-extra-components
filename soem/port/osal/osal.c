@@ -79,7 +79,8 @@ boolean osal_timer_is_expired(osal_timert *self)
     return osal_timespeccmp(&now, &self->stop_time, >=) ? TRUE : FALSE; /* macro. */
 }
 
-/* Sleep until a specific absolute timepoint given by @param ts.
+/* Sleep until a specific absolute timepoint given by @param ts, typically
+   maintained externally by the caller via osal_timespecadd().
    Convert every positive remaining interval to FreeRTOS ticks and recheck
    the monotonic deadline after each wake-up.
    Notes:
