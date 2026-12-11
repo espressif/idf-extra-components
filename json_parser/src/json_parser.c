@@ -525,6 +525,42 @@ int json_obj_get_array_strlen(jparse_ctx_t *jctx, const char *name, int *strlen)
     return OS_SUCCESS;
 }
 
+/* The name token of member index of the current object, in text order */
+static json_tok_t *json_obj_name_tok(jparse_ctx_t *jctx, uint32_t index)
+{
+    json_tok_t *tok = jctx->cur;
+    if (tok->type != JSMN_OBJECT || index >= (uint32_t)tok->size) {
+        return NULL;
+    }
+    tok++;
+    /* json_skip_elem() on a name also skips its value */
+    while (index--) {
+        tok = json_skip_elem(tok);
+        tok++;
+    }
+    return tok;
+}
+
+int json_obj_get_name(jparse_ctx_t *jctx, uint32_t index, char *buf, int size)
+{
+    json_tok_t *tok = json_obj_name_tok(jctx, index);
+    /* measure first, so that a buffer too small is left untouched */
+    int len = tok ? json_tok_decode(jctx, tok, NULL, 0) : -1;
+    if (len < 0 || len >= size) {
+        return -OS_FAIL;
+    }
+    return json_tok_to_string(jctx, tok, buf, size);
+}
+
+int json_obj_get_namelen(jparse_ctx_t *jctx, uint32_t index, int *len)
+{
+    json_tok_t *tok = json_obj_name_tok(jctx, index);
+    if (!tok) {
+        return -OS_FAIL;
+    }
+    return json_tok_to_strlen(jctx, tok, len);
+}
+
 static json_tok_t *json_arr_search(jparse_ctx_t *ctx, uint32_t index)
 {
     json_tok_t *tok = ctx->cur;

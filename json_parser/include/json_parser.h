@@ -79,6 +79,11 @@ int json_obj_get_object_strlen(jparse_ctx_t *jctx, const char *name, int *strlen
 int json_obj_get_array_str(jparse_ctx_t *jctx, const char *name, char *val, int size);
 int json_obj_get_array_strlen(jparse_ctx_t *jctx, const char *name, int *strlen);
 
+/* Decoded name of member index (0-based, text order, repeats included) of the current object, and its length.
+ * The cursor does not move; a buffer too small for the name and its terminator is left untouched. */
+int json_obj_get_name(jparse_ctx_t *jctx, uint32_t index, char *buf, int size);
+int json_obj_get_namelen(jparse_ctx_t *jctx, uint32_t index, int *len);
+
 int json_arr_get_array(jparse_ctx_t *jctx, uint32_t index);
 int json_arr_leave_array(jparse_ctx_t *jctx);
 int json_arr_get_object(jparse_ctx_t *jctx, uint32_t index);

@@ -1,4 +1,4 @@
-version: "2.0.0"
+version: "2.1.0"
 description: This is a simple, light weight JSON parser built on top of jsmn
 url: https://github.com/espressif/json_parser
 dependencies:

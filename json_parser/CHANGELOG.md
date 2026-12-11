@@ -1,3 +1,12 @@
+# 2.1.0
+
+## Features
+
+- `json_obj_get_name()` and `json_obj_get_namelen()` return the decoded name of
+  a member of the current object by index, in text order, repeated names
+  included. A caller can list the members of an object without knowing the
+  names in advance.
+
 # 2.0.0
 
 ## Features
