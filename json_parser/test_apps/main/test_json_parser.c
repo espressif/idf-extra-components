@@ -403,3 +403,65 @@ TEST_CASE("static token buffer", "[json_parser]")
     TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_parse_start_static(&jctx, doc, strlen(doc), toks, 5));
     TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_parse_start_static(&jctx, "[1,]", 4, toks, 8));
 }
+
+TEST_CASE("member names are listed by index", "[json_parser]")
+{
+    const char *doc = "{\"r1\":{\"on\":true},\"x\":[1,{\"y\":2}],\"q\\\"\\\\\":0,\"r\\u00e9\":null,"
+                      "\"\\ud83d\\ude00\":\"\",\"r1\":3}";
+    const char *want[] = {"r1", "x", "q\"\\", "r\xc3\xa9", "\xf0\x9f\x98\x80", "r1"};
+    char name[8];
+    int i, len;
+    PARSE(doc);
+    json_tok_t *root = jctx.cur;
+    for (i = 0; json_obj_get_name(&jctx, i, name, sizeof(name)) == OS_SUCCESS; i++) {
+        TEST_ASSERT_EQUAL_STRING(want[i], name);
+        TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_obj_get_namelen(&jctx, i, &len));
+        TEST_ASSERT_EQUAL_INT(strlen(want[i]), len);
+    }
+    TEST_ASSERT_EQUAL_INT(6, i);
+    TEST_ASSERT_EQUAL_PTR(root, jctx.cur);
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_name(&jctx, -1, name, sizeof(name)));
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_namelen(&jctx, -1, &len));
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_namelen(&jctx, 6, &len));
+    /* "r1" needs 3 bytes; "r\u00e9" decodes to 3 bytes, so it needs 4 */
+    memset(name, 'X', sizeof(name));
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_name(&jctx, 0, name, 2));
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_name(&jctx, 3, name, 3));
+    TEST_ASSERT_EACH_EQUAL_CHAR('X', name, sizeof(name));
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_obj_get_name(&jctx, 0, name, 3));
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_obj_get_name(&jctx, 3, name, 4));
+    TEST_ASSERT_EQUAL_STRING("r\xc3\xa9", name);
+
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_obj_get_object(&jctx, "r1"));
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_obj_get_name(&jctx, 0, name, sizeof(name)));
+    TEST_ASSERT_EQUAL_STRING("on", name);
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_name(&jctx, 1, name, sizeof(name)));
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_obj_leave_object(&jctx));
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_obj_get_array(&jctx, "x", &len));
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_name(&jctx, 0, name, sizeof(name)));
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_arr_get_object(&jctx, 1));
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_obj_get_name(&jctx, 0, name, sizeof(name)));
+    TEST_ASSERT_EQUAL_STRING("y", name);
+    END();
+
+    /* U+0000 and lone surrogates cannot be decoded; the members around them still can */
+    PARSE("{\"a\":1,\"x\\u0000\":2,\"\\ud800\":3,\"\\udc00\":4,\"z\":5}");
+    for (i = 1; i <= 3; i++) {
+        TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_name(&jctx, i, name, sizeof(name)));
+        TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_namelen(&jctx, i, &len));
+    }
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_obj_get_name(&jctx, 4, name, sizeof(name)));
+    TEST_ASSERT_EQUAL_STRING("z", name);
+    END();
+
+    PARSE("{}");
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_name(&jctx, 0, name, sizeof(name)));
+    END();
+
+    json_tok_t toks[4];
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_parse_start_static(&jctx, "{\"\":1}", 6, toks, 4));
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_name(&jctx, 0, name, 0));
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_obj_get_name(&jctx, 0, name, 1));
+    TEST_ASSERT_EQUAL_STRING("", name);
+    json_parse_end_static(&jctx);
+}

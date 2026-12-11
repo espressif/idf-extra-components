@@ -26,6 +26,9 @@ Files
 - **Booleans and null** — `*_get_bool()` accepts only `true` and `false`;
   `*_get_null()` succeeds when the value is `null`.
 - **Repeated names** — the first occurrence is used.
+- **Member names** — `json_obj_get_name()` / `json_obj_get_namelen()` return
+  the decoded name of member `index` of the current object, in text order,
+  repeated names included. They fail past the last member.
 - **Raw text** — `*_get_object_str()` / `*_get_array_str()` copy the original
   text of a nested value, unmodified. `json_obj_get_val_tok()` /
   `json_arr_get_val_tok()` return the token of a value so its text can be

@@ -10,10 +10,14 @@ JPX, SUITE = sys.argv[1], sys.argv[2]
 INT32 = (-2**31, 2**31 - 1); INT64 = (-2**63, 2**63 - 1)
 hx = lambda s: s.encode('utf-8').hex() or "-"
 
+class Obj(dict):
+    names = ()
+
 def first_wins(pairs):
-    d = {}
+    d = Obj()
     for k, v in pairs:
         d.setdefault(k, v)       # json_parser returns the first match of a duplicated name
+    d.names = [k for k, _ in pairs]   # json_obj_get_name() lists every name, repeats included
     return d
 
 class Walker:
@@ -46,6 +50,7 @@ class Walker:
         if isinstance(v, dict):
             if key is not None: self.script.append(f"oo {hx(key)}"); self.expect.append((path, 'ok', None))
             elif idx is not None: self.script.append(f"aO {idx}"); self.expect.append((path, 'ok', None))
+            self.names(v.names, path)
             for k, x in v.items():
                 if '\x00' in k: self.expect.append((f"{path}.{k!r}", 'skip', None)); continue   # NUL in a name: cannot be looked up
                 self.walk(x, key=k, path=f"{path}.{k!r}")
@@ -54,12 +59,20 @@ class Walker:
         elif isinstance(v, list):
             if key is not None: self.script.append(f"oa {hx(key)}"); self.expect.append((path, 'n', len(v)))
             elif idx is not None: self.script.append(f"aA {idx}"); self.expect.append((path, 'ok', None))
+            self.names([], path, obj=False)
             for i, x in enumerate(v): self.walk(x, idx=i, path=f"{path}[{i}]")
             if key is not None: self.script.append("xa"); self.expect.append((path + " leave", 'ok', None))
             elif idx is not None: self.script.append("xA"); self.expect.append((path + " leave", 'ok', None))
         elif key is not None: self.scalar(OBJ, hx(key), v, path)
         elif idx is not None: self.scalar(ARR, str(idx), v, path)
-        else: self.scalar(ROOT, "", v, path)   # lone top-level scalar
+        else: self.scalar(ROOT, "", v, path); self.names([], path, obj=False)   # lone top-level scalar
+    def names(self, names, path, obj=True):
+        for i, k in enumerate(names):
+            self.script += [f"Ks {i}", f"Kn {i}"]
+            if '\x00' in k: self.expect += [(f"{path} name {i}", 'err', None)] * 2
+            else: self.expect += [(f"{path} name {i}", 's', k), (f"{path} name {i} len", 'n', len(k.encode('utf-8')))]
+        self.script += [f"Ks {len(names)}", f"Kn {len(names)}"]
+        self.expect += [(f"{path} name {len(names)}" if obj else f"{path} not an object", 'err', None)] * 2
 
 def same(kind, want, got):
     if got is None: return False

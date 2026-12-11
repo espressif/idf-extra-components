@@ -13,6 +13,7 @@
  *   oi K  ai I     int       -> i=<n>            ol K  aL I   int64  -> i=<n>
  *   od K  ad I     double    -> d=<%.17g>        ob K  ab I   bool   -> b=0|1
  *   on K  an I     null      -> ok
+ *   Ks I  Kn I     name of member I of the current object -> s=<hex>, its length -> n=<len>
  *   rs rn ri rl rd rb rN   root string / strlen / int / int64 / double / bool / null
  * Every command prints exactly one line: the value, "ok", or "err".
  */
@@ -105,6 +106,12 @@ static int run(const char *op, const char *k, uint32_t idx)
              : op[0] == 'a' ? json_arr_get_bool(&ctx, idx, &bv)
              : json_root_get_bool(&ctx, &bv);
         snprintf(out, sizeof(out), "b=%d", bv);
+    } else if (!strcmp(op, "Ks")) {
+        rc = json_obj_get_name(&ctx, idx, sbuf, sizeof(sbuf));
+        set_hex(sbuf);
+    } else if (!strcmp(op, "Kn")) {
+        rc = json_obj_get_namelen(&ctx, idx, &n);
+        snprintf(out, sizeof(out), "n=%d", n);
     } else if (!strcmp(op, "on")) {
         return json_obj_get_null(&ctx, k);
     } else if (!strcmp(op, "an")) {
