@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "src/esp_raylib.c" "src/esp_raylib_memory.c"
+    SRCS "src/esp_raylib_display.c" "src/esp_raylib_memory.c" "src/esp_raylib_touch_input.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "src"
     PRIV_REQUIRES esp_timer vfs heap log esp_psram
@@ -71,18 +71,15 @@ set(_raylib_defs
     # DDS mostly carries GPU-compressed textures the software renderer cannot sample
     SUPPORT_FILEFORMAT_DDS=0
 
-    # no capture, automation, gestures or clipboard hardware to drive.
+    # no capture, automation or clipboard hardware to drive.
     SUPPORT_TRACELOG=0
     SUPPORT_CAMERA_SYSTEM=0
-    SUPPORT_GESTURES_SYSTEM=0
-    SUPPORT_MOUSE_GESTURES=0
     SUPPORT_SCREEN_CAPTURE=0
     SUPPORT_COMPRESSION_API=0
     SUPPORT_AUTOMATION_EVENTS=0
     SUPPORT_CLIPBOARD_IMAGE=0
 
-    # Nothing on this target exports or procedurally generates images: keep
-    # stb_image_write and the GenImage* family out of the binary.
+    # Nothing on this target exports or procedurally generates images.
     SUPPORT_IMAGE_EXPORT=0
     SUPPORT_IMAGE_GENERATION=0
 
@@ -91,28 +88,26 @@ set(_raylib_defs
     MAX_FILEPATH_LENGTH=128
     MAX_KEY_PRESSED_QUEUE=4
     MAX_CHAR_PRESSED_QUEUE=4
-    MAX_TOUCH_POINTS=1
+    # Real touch needs as many point slots as mouse buttons.
+    MAX_TOUCH_POINTS=8
     MAX_GAMEPADS=1
     MAX_TEXT_BUFFER_LENGTH=512
     MAX_TEXTSPLIT_COUNT=32
 
-    # One draw-call list that fits in internal RAM, half the texture units.
-    RL_DEFAULT_BATCH_DRAWCALLS=128
-    RL_DEFAULT_BATCH_MAX_TEXTURE_UNITS=2
+    # RL_DEFAULT_BATCH_* are deliberately not set: the software renderer
+    # draws in immediate mode (rlBegin -> swBegin), so rlgl's GPU-only render
+    # batch is never compiled in or allocated.
 
     RLSW_FRAMEBUFFER_COLOR_TYPE=${CONFIG_RAYLIB_FRAMEBUFFER_COLOR_TYPE}
-)
-
-if(CONFIG_RAYLIB_USE_ESP_DSP)
-    list(APPEND _raylib_defs SW_USE_ESP_DSP=1)
-endif()
-
-list(APPEND _raylib_defs
 
     # Only 3D drawing through BeginMode3D()/rlgl touches the depth buffer,
     # and this component is 2D-first.
     RLSW_FRAMEBUFFER_DEPTH_TYPE=D8
 )
+
+if(CONFIG_RAYLIB_USE_ESP_DSP)
+    list(APPEND _raylib_defs SW_USE_ESP_DSP=1)
+endif()
 
 foreach(_fmt QOI PNG BMP TGA JPG GIF TTF FNT)
     if(CONFIG_RAYLIB_FILEFORMAT_${_fmt})
@@ -121,6 +116,13 @@ foreach(_fmt QOI PNG BMP TGA JPG GIF TTF FNT)
         list(APPEND _raylib_defs SUPPORT_FILEFORMAT_${_fmt}=0)
     endif()
 endforeach()
+
+if(CONFIG_RAYLIB_ENABLE_GESTURES)
+    list(APPEND _raylib_defs SUPPORT_GESTURES_SYSTEM=1)
+else()
+    list(APPEND _raylib_defs SUPPORT_GESTURES_SYSTEM=0)
+endif()
+list(APPEND _raylib_defs SUPPORT_MOUSE_GESTURES=0)
 
 foreach(_target raylib ${COMPONENT_LIB})
     target_compile_definitions(${_target} PRIVATE ${_raylib_defs})
