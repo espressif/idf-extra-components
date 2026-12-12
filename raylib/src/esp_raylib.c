@@ -3,6 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+#include <stdlib.h>
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -42,6 +43,28 @@ esp_raylib_display_handle_t esp_raylib_add_display(const esp_raylib_display_conf
                                                     &d->flush_ready_storage);
     g_esp_raylib_display = d;
     return d;
+}
+
+void esp_raylib_del_display(esp_raylib_display_handle_t display)
+{
+    if (display == NULL) {
+        return;
+    }
+    if (display != g_esp_raylib_display) {
+        ESP_LOGE(TAG, "unknown display handle");
+        return;
+    }
+    /* accept_ready is true while a window is open and credits are live. */
+    if (display->accept_ready) {
+        ESP_LOGE(TAG, "cannot delete display while a window is open; call CloseWindow() first");
+        return;
+    }
+
+    g_esp_raylib_display = NULL;
+    if (display->flush_ready != NULL) {
+        vSemaphoreDelete(display->flush_ready);
+    }
+    free(display);
 }
 
 IRAM_ATTR

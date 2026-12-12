@@ -1,0 +1,15 @@
+# The software renderer keeps its framebuffer(s) in PSRAM so internal RAM is
+# free for the app, the present task and the touch driver.
+CONFIG_SPIRAM=y
+CONFIG_RAYLIB_USE_PSRAM=y
+CONFIG_FREERTOS_HZ=1000
+
+# Framebuffer format for the software renderer (16 bpp is the panel native)
+CONFIG_RAYLIB_FRAMEBUFFER_FORMAT_RGB565=y
+
+# TT21100 reports up to this many fingers; the input glue forwards 5.
+CONFIG_ESP_LCD_TOUCH_MAX_POINTS=5
+
+# The pond demonstrates raylib gestures (tap / swipe / pinch) synthesised
+# from the touch input edges.
+CONFIG_RAYLIB_ENABLE_GESTURES=y

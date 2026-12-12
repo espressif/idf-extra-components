@@ -103,6 +103,13 @@ typedef struct {
     uint8_t *bands[2];
     uint16_t band_rows;
     uint8_t band_cur;
+
+    /* Previous frame's touch ids and the active primary finger, used for
+     * jitter-free mouse bridging and gesture edge synthesis. */
+    int prev_point_count;
+    int prev_point_id[MAX_TOUCH_POINTS];
+    int primary_touch_id;
+    bool primary_touch_active;
 } platform_t;
 
 static platform_t platform;
@@ -512,9 +519,176 @@ const char *GetKeyName(int key)
     return "";
 }
 
-/* No input device of our own. Snapshot previous* so Pressed/Released/Delta
- * work when the app writes CORE.Input.current*; leave current* alone (held
- * state). Wheel is a per-frame delta, so it is copied then cleared. */
+#if SUPPORT_GESTURES_SYSTEM
+/* raylib's gesture engine is event-driven: ProcessGestureEvent() consumes
+ * DOWN/UP/MOVE edges with coordinates normalized to [0,1], while the port is
+ * a per-frame state snapshot. Diff previous/current by track id to synthesize
+ * those edges. */
+static void fill_gesture_event(GestureEvent *ev, bool use_current, int width, int height)
+{
+    ev->pointCount = 0;
+    const int n = use_current ? CORE.Input.Touch.pointCount : platform.prev_point_count;
+    for (int i = 0; (i < n) && (i < MAX_TOUCH_POINTS); i++) {
+        const Vector2 pos = use_current ? CORE.Input.Touch.position[i]
+                            : CORE.Input.Touch.previousPosition[i];
+        const int id = use_current ? CORE.Input.Touch.pointId[i]
+                       : platform.prev_point_id[i];
+        const int slot = ev->pointCount++;
+        ev->pointId[slot] = id;
+        ev->position[slot] = (Vector2) {
+            (width > 0) ? (pos.x / (float)width) : 0.0f,
+            (height > 0) ? (pos.y / (float)height) : 0.0f,
+        };
+    }
+}
+
+static bool ids_unique(const int *ids, int count)
+{
+    for (int i = 0; i < count; i++) {
+        for (int j = i + 1; j < count; j++) {
+            if (ids[i] == ids[j]) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static void emit_gesture(bool use_current, int action, int width, int height)
+{
+    GestureEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    fill_gesture_event(&ev, use_current, width, height);
+    ev.touchAction = action;
+    ProcessGestureEvent(ev);
+}
+
+static void synthesize_gestures(int width, int height)
+{
+    const int prev_n = platform.prev_point_count;
+    const int curr_n = CORE.Input.Touch.pointCount;
+    bool prev_matched[MAX_TOUCH_POINTS] = { 0 };
+    bool curr_matched[MAX_TOUCH_POINTS] = { 0 };
+
+    /* ProcessGestureEvent() ignores pointId and keys off position[0]/[1],
+     * so callers must keep a finger in the same slot (see
+     * stabilize_point_order()). Duplicate ids fall back to slot order. */
+    const bool use_ids = (prev_n > 0) && (curr_n > 0) &&
+                         ids_unique(platform.prev_point_id, prev_n) &&
+                         ids_unique(CORE.Input.Touch.pointId, curr_n);
+
+    if (use_ids) {
+        for (int i = 0; (i < curr_n) && (i < MAX_TOUCH_POINTS); i++) {
+            for (int j = 0; (j < prev_n) && (j < MAX_TOUCH_POINTS); j++) {
+                if (!prev_matched[j] && (platform.prev_point_id[j] == CORE.Input.Touch.pointId[i])) {
+                    prev_matched[j] = true;
+                    curr_matched[i] = true;
+                    break;
+                }
+            }
+        }
+    } else {
+        const int common = (curr_n < prev_n) ? curr_n : prev_n;
+        for (int i = 0; (i < common) && (i < MAX_TOUCH_POINTS); i++) {
+            prev_matched[i] = true;
+            curr_matched[i] = true;
+        }
+    }
+
+    bool removed = false;
+    bool added = false;
+    bool moved = false;
+    for (int j = 0; (j < prev_n) && (j < MAX_TOUCH_POINTS); j++) {
+        if (!prev_matched[j]) {
+            removed = true;
+        }
+    }
+    for (int i = 0; (i < curr_n) && (i < MAX_TOUCH_POINTS); i++) {
+        if (!curr_matched[i]) {
+            added = true;
+            continue;
+        }
+        const Vector2 p = CORE.Input.Touch.position[i];
+        Vector2 q = CORE.Input.Touch.previousPosition[i];
+        if (use_ids) {
+            for (int j = 0; (j < prev_n) && (j < MAX_TOUCH_POINTS); j++) {
+                if (platform.prev_point_id[j] == CORE.Input.Touch.pointId[i]) {
+                    q = CORE.Input.Touch.previousPosition[j];
+                    break;
+                }
+            }
+        }
+        if ((p.x != q.x) || (p.y != q.y)) {
+            moved = true;
+        }
+    }
+
+    if (removed) {
+        /* UP carries the previous set, so a 2-finger release takes the pinch
+         * path (pointCount == 2) instead of a one-finger swipe. */
+        emit_gesture(false, TOUCH_ACTION_UP, width, height);
+    }
+    if ((curr_n > 0) && (added || removed)) {
+        emit_gesture(true, TOUCH_ACTION_DOWN, width, height);
+        if (removed && !added && (prev_n >= 2)) {
+            /* The UP above left the engine at GESTURE_NONE with tapCounter
+             * already incremented, so one DOWN can match DOUBLETAP against
+             * the pinch anchor. A second DOWN sees current != NONE and
+             * settles on TAP, which the next frame promotes to HOLD for the
+             * finger that is still down. */
+            emit_gesture(true, TOUCH_ACTION_DOWN, width, height);
+        }
+        return;
+    }
+    /* A stationary one-finger MOVE would promote HOLD to DRAG after
+     * DRAG_TIMEOUT even though the finger did not move. Two-finger pinch
+     * state latches until UP; consumers should follow GetGesturePinchVector()
+     * rather than expecting PINCH to clear while the fingers rest. */
+    if ((curr_n == 0) || !moved) {
+        return;
+    }
+    emit_gesture(true, TOUCH_ACTION_MOVE, width, height);
+}
+#endif /* SUPPORT_GESTURES_SYSTEM */
+
+/* Keep fingers that are still down in their previous relative order, and
+ * append fingers that just appeared. raylib's gesture engine reads
+ * position[0] and position[1] and ignores pointId, so a driver that swaps
+ * slots would otherwise look like both fingers teleported. */
+static void stabilize_point_order(esp_raylib_touch_frame_t *frame)
+{
+    if ((frame->count <= 1) || (platform.prev_point_count <= 0)) {
+        return;
+    }
+
+    esp_raylib_touch_point_t src[ESP_RAYLIB_MAX_TOUCH_POINTS];
+    const int n = frame->count;
+    memcpy(src, frame->points, (size_t)n * sizeof(src[0]));
+
+    bool used[ESP_RAYLIB_MAX_TOUCH_POINTS] = { 0 };
+    int out = 0;
+    for (int j = 0; j < platform.prev_point_count; j++) {
+        const int id = platform.prev_point_id[j];
+        for (int i = 0; i < n; i++) {
+            if (!used[i] && (src[i].id == id)) {
+                frame->points[out++] = src[i];
+                used[i] = true;
+                break;
+            }
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        if (!used[i]) {
+            frame->points[out++] = src[i];
+        }
+    }
+}
+
+/* Feed one frame of touch input into raylib's CORE. As in the desktop ports
+ * we first copy current* into previous*, then overwrite current* with the
+ * freshly polled state. poll_cb runs here, on the rendering task. With no
+ * device registered the touch points and the left button are released, so
+ * removing the last device cannot leave a button stuck down. */
 void PollInputEvents(void)
 {
     CORE.Input.Keyboard.keyPressedQueueCount = 0;
@@ -541,6 +715,77 @@ void PollInputEvents(void)
 
     memcpy(CORE.Input.Gamepad.previousButtonState, CORE.Input.Gamepad.currentButtonState,
            sizeof(CORE.Input.Gamepad.previousButtonState));
+
+#if SUPPORT_GESTURES_SYSTEM
+    /* Per-frame gesture update: advances HOLD timing and resets one-shots. */
+    UpdateGestures();
+#endif
+
+    esp_raylib_touch_frame_t frame = { 0 };
+    if (esp_raylib_touch_input_present()) {
+        esp_raylib_touch_input_poll(&frame, CORE.Window.screen.width, CORE.Window.screen.height);
+        stabilize_point_order(&frame);
+    }
+
+    CORE.Input.Touch.pointCount = frame.count;
+    for (int i = 0; i < MAX_TOUCH_POINTS; i++) {
+        /* IsMouseButton*(button) indexes this array by mouse button.
+         * Only slot 0 (left) means "a finger is down". Slot 1 would
+         * otherwise be reported as MOUSE_BUTTON_RIGHT for a second finger,
+         * and IsMouseButtonUp() would be true at the same time because the
+         * real mouse button is up. Extra fingers stay on the touch API. */
+        CORE.Input.Touch.currentTouchState[i] = 0;
+        if (i < frame.count) {
+            CORE.Input.Touch.position[i] = (Vector2) {
+                (float)frame.points[i].x, (float)frame.points[i].y
+            };
+            CORE.Input.Touch.pointId[i] = frame.points[i].id;
+        } else {
+            CORE.Input.Touch.pointId[i] = -1;
+        }
+    }
+    if (frame.count > 0) {
+        CORE.Input.Touch.currentTouchState[MOUSE_BUTTON_LEFT] = 1;
+    }
+
+#if SUPPORT_GESTURES_SYSTEM
+    synthesize_gestures(CORE.Window.screen.width, CORE.Window.screen.height);
+#endif
+
+    platform.prev_point_count = frame.count;
+    for (int i = 0; i < MAX_TOUCH_POINTS; i++) {
+        platform.prev_point_id[i] = CORE.Input.Touch.pointId[i];
+    }
+
+    /* Bridge to the mouse API. Track the primary finger by id so lifting it
+     * while a second finger stays down hands off without a delta spike. Keep
+     * the last position on full release. */
+    CORE.Input.Mouse.currentButtonState[MOUSE_BUTTON_LEFT] = (frame.count > 0) ? 1 : 0;
+    if (frame.count == 0) {
+        platform.primary_touch_active = false;
+    } else if (!platform.primary_touch_active) {
+        platform.primary_touch_active = true;
+        platform.primary_touch_id = frame.points[0].id;
+        CORE.Input.Mouse.currentPosition = CORE.Input.Touch.position[0];
+        CORE.Input.Mouse.previousPosition = CORE.Input.Mouse.currentPosition;
+    } else {
+        int primary_idx = -1;
+        for (int i = 0; i < frame.count; i++) {
+            if (frame.points[i].id == platform.primary_touch_id) {
+                primary_idx = i;
+                break;
+            }
+        }
+        if (primary_idx >= 0) {
+            CORE.Input.Mouse.currentPosition = CORE.Input.Touch.position[primary_idx];
+        } else {
+            /* Primary finger lifted while another remains: adopt point 0 and
+             * re-anchor previousPosition to avoid a phantom jump. */
+            platform.primary_touch_id = frame.points[0].id;
+            CORE.Input.Mouse.currentPosition = CORE.Input.Touch.position[0];
+            CORE.Input.Mouse.previousPosition = CORE.Input.Mouse.currentPosition;
+        }
+    }
 }
 
 double GetTime(void)
@@ -579,6 +824,11 @@ int InitPlatform(void)
     /* Upstream anchors its frame clock through InitTimer(), which nothing
      * calls here. GetTime() is our own esp_timer-based clock. */
     d->start_us = esp_timer_get_time();
+    platform.prev_point_count = 0;
+    platform.primary_touch_active = false;
+    for (int i = 0; i < MAX_TOUCH_POINTS; i++) {
+        platform.prev_point_id[i] = -1;
+    }
     CORE.Time.previous = GetTime();
 
     if (d->swap_bytes && (d->chunk_rows == 0)) {
@@ -660,10 +910,10 @@ static void esp_rlViewport(int x, int y, int width, int height)
         return;
     }
     const unsigned mirror = (unsigned)esp_raylib_current()->mirror;
-    if (mirror & ESP_RAYLIB_MIRROR_X) {
+    if (mirror & ESP_RAYLIB_DISPLAY_MIRROR_X) {
         RLSW.vpHalf[0] = -RLSW.vpHalf[0];
     }
-    if (mirror & ESP_RAYLIB_MIRROR_Y) {
+    if (mirror & ESP_RAYLIB_DISPLAY_MIRROR_Y) {
         RLSW.vpHalf[1] = -RLSW.vpHalf[1];
     }
 }
@@ -679,13 +929,13 @@ static void esp_rlScissor(int x, int y, int width, int height)
         return;
     }
     const unsigned mirror = (unsigned)esp_raylib_current()->mirror;
-    if (mirror & ESP_RAYLIB_MIRROR_Y) {
+    if (mirror & ESP_RAYLIB_DISPLAY_MIRROR_Y) {
         const int lo = RLSW.scMin[1];
         const int hi = RLSW.scMax[1];
         RLSW.scMin[1] = RLSW.vpSize[1] - hi;
         RLSW.scMax[1] = RLSW.vpSize[1] - lo;
     }
-    if (mirror & ESP_RAYLIB_MIRROR_X) {
+    if (mirror & ESP_RAYLIB_DISPLAY_MIRROR_X) {
         const int lo = RLSW.scMin[0];
         const int hi = RLSW.scMax[0];
         RLSW.scMin[0] = RLSW.vpSize[0] - hi;
