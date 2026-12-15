@@ -4,6 +4,7 @@ idf_component_register(
         "ecat_coe_example_app.c"
 
     PRIV_REQUIRES
+        console
         esp_eth
         esp_event
         esp_timer

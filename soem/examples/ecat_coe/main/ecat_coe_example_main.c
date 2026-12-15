@@ -28,12 +28,8 @@
 #define ECAT_IOMAP_SIZE             4096
 #define PDO_CYCLE_PERIOD_US         1000U /* 1 ms scheduling requires CONFIG_FREERTOS_HZ=1000. */
 #define PDO_THREAD_STACK_SIZE       4096
-#define WKC_LOG_INTERVAL_CYCLES     1000U /* 1s */
 
 #define MBX_HANDLER_WORK_LIMIT      4 /* Maximum mailbox operations per PDO cycle. */
-
-#define APP_THREAD_STACK_SIZE       4096
-#define APP_SDO_DELAY_US            1000000U /* Delay after scanning all CoE/SDO slaves. */
 
 static const char *TAG = "ecat_coe";
 static EventGroupHandle_t s_eth_events;
@@ -41,7 +37,6 @@ static ecx_contextt *s_ecat_ctx; /* SOEM allocates the context from the heap dur
 static uint8_t s_iomap[ECAT_IOMAP_SIZE];
 static int s_expected_wkc;
 static OSAL_THREAD_HANDLE s_pdo_thread;
-static OSAL_THREAD_HANDLE s_app_thread; /* Non-real-time. */
 
 static void eth_event_handler(void *arg, esp_event_base_t event_base,
                               int32_t event_id, void *event_data)
@@ -235,10 +230,13 @@ static void example_print_slaves_bringup_info(void)
 static void example_log_soem_errors(void)
 {
     while (s_ecat_ctx->ecaterror) {
-        ESP_LOGE(TAG, "SOEM: %s", ecx_elist2string(s_ecat_ctx));
+        const char *error = ecx_elist2string(s_ecat_ctx);
+        if (error[0] == '\0') {
+            break;
+        }
+        ESP_LOGE(TAG, "SOEM: %s", error);
     }
 }
-
 /* Read a fixed-size OD entry through normal SDO Upload.
    size is the expected entry data size. ecx_SDOread() stores the actual
    received size in size_ret, and this helper reports a size mismatch.
@@ -494,11 +492,6 @@ static void example_run_cyclic_pdo(void)
 
             /* User-customizable application logic. Example strategy: DIN edge logging. */
             example_app_snapshot_inputs(cycle);
-
-            /* Log WKC status every second. */
-            if ((cycle % WKC_LOG_INTERVAL_CYCLES) == 0) {
-                ESP_LOGI(TAG, "Cycle %" PRIu32 ": WKC=%d/%d", cycle, wkc, s_expected_wkc);
-            }
         }
 
         /* Cyclically handle mailbox messages through PDO thread. */
@@ -511,35 +504,7 @@ static void example_run_cyclic_pdo(void)
     }
 }
 
-/* Non-real-time user application thread.
-   Demonstrates blocking SDO access while the PDO thread advances mailbox communication. */
-static OSAL_THREAD_FUNC example_app_thread(void *arg)
-{
-    (void)arg;
-    uint32_t succ_cnt = 0;
-
-    ESP_LOGI(TAG, "User application thread started; running CoE/SDO access alongside cyclic PDO...");
-    while (true) {
-        for (uint16_t slave_idx = 1; slave_idx <= s_ecat_ctx->slavecount; slave_idx++) {
-            const ec_slavet *slave = &s_ecat_ctx->slavelist[slave_idx];
-            if (!(slave->mbx_proto & ECT_MBXPROT_COE) || !(slave->CoEdetails & ECT_COEDET_SDO)) {
-                continue;
-            }
-
-            uint8_t error_register = 0;
-            esp_err_t err = example_read_od(slave_idx, 0x1001, 0x00, sizeof(error_register), &error_register);
-            if (err != ESP_OK) {
-                continue; /* The helper has already logged the failure. */
-            }
-            succ_cnt++;
-            ESP_LOGI(TAG, "Concurrent SDO read succeeded: slave=%u, 0x1001:00 Error Register=0x%02x, total successes=%" PRIu32,
-                     slave_idx, (unsigned)error_register, succ_cnt);
-        }
-
-        (void)osal_usleep(APP_SDO_DELAY_US);
-    }
-}
-
+/* Real-time soem thread. */
 static OSAL_THREAD_FUNC_RT example_pdo_thread(void *arg)
 {
     (void)arg;
@@ -551,9 +516,7 @@ static OSAL_THREAD_FUNC_RT example_pdo_thread(void *arg)
 
     ESP_ERROR_CHECK(example_request_state_op());
 
-    int err = osal_thread_create(&s_app_thread, APP_THREAD_STACK_SIZE,
-                                 &example_app_thread, NULL);
-    ESP_ERROR_CHECK(err == 1 ? ESP_OK : ESP_FAIL);
+    ESP_ERROR_CHECK(example_app_start_console());
 
     example_run_cyclic_pdo();
 }
@@ -635,11 +598,11 @@ void app_main(void)
     ESP_ERROR_CHECK(example_request_state(0, EC_STATE_SAFE_OP));
     ESP_LOGI(TAG, "All slaves reached SAFE-OP!");
 
-    /* stage6: Start the PDO RT thread. It owns the OP transition and cyclic network servicing.
-       After reaching OP, it starts the non-real-time user application thread. */
+    /* stage6: Start the PDO RT thread. It owns the OP transition and cyclic network servicing,
+       and starts the interactive console after reaching OP. */
     int thread_created = osal_thread_create_rt(&s_pdo_thread, PDO_THREAD_STACK_SIZE,
                                                &example_pdo_thread, NULL);
     ESP_ERROR_CHECK(thread_created == 1 ? ESP_OK : ESP_FAIL);
 
-    /* app_main returns; the PDO and user application threads continue running. */
+    /* app_main returns; the PDO and console REPL threads continue running. */
 }
