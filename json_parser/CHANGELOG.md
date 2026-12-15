@@ -1,3 +1,12 @@
+# 2.2.0
+
+## Features
+
+- `json_obj_get_uint64()`, `json_arr_get_uint64()` and `json_root_get_uint64()`
+  read an integer in the range 0 to `UINT64_MAX`, so a value above `INT64_MAX`
+  can be read exactly. They fail on a number with a minus sign (`-0` included),
+  a fraction or an exponent, and on a value above `UINT64_MAX`.
+
 # 2.1.0
 
 ## Features
