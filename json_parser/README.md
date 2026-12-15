@@ -20,9 +20,10 @@ Files
   the terminator. Names are matched decoded. A value containing U+0000
   or a lone surrogate escape cannot be decoded into a C string, and the
   accessor fails; a name containing U+0000 cannot be looked up.
-- **Numbers** — `*_get_int()`, `*_get_int64()`, `*_get_float()` and
-  `*_get_double()` fail when the value does not fit the type, and an integer
-  accessor fails on a number with a fraction or exponent.
+- **Numbers** — `*_get_int()`, `*_get_int64()`, `*_get_uint64()`,
+  `*_get_float()` and `*_get_double()` fail when the value does not fit the
+  type, and an integer accessor fails on a number with a fraction or exponent.
+  `*_get_uint64()` fails on any number with a minus sign, `-0` included.
 - **Booleans and null** — `*_get_bool()` accepts only `true` and `false`;
   `*_get_null()` succeeds when the value is `null`.
 - **Repeated names** — the first occurrence is used.

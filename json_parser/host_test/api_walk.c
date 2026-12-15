@@ -12,9 +12,9 @@
  *   os K  as I     string    -> s=<hex>          sl K  al I   strlen -> n=<len>
  *   oi K  ai I     int       -> i=<n>            ol K  aL I   int64  -> i=<n>
  *   od K  ad I     double    -> d=<%.17g>        ob K  ab I   bool   -> b=0|1
- *   on K  an I     null      -> ok
+ *   on K  an I     null      -> ok               ou K  aU I   uint64 -> i=<n>
  *   Ks I  Kn I     name of member I of the current object -> s=<hex>, its length -> n=<len>
- *   rs rn ri rl rd rb rN   root string / strlen / int / int64 / double / bool / null
+ *   rs rn ri rl ru rd rb rN   root string / strlen / int / int64 / uint64 / double / bool / null
  * Every command prints exactly one line: the value, "ok", or "err".
  */
 #include <stdio.h>
@@ -55,6 +55,7 @@ static int run(const char *op, const char *k, uint32_t idx)
 {
     int iv = 0, n = 0;
     int64_t lv = 0;
+    uint64_t uv = 0;
     double dv = 0;
     bool bv = false;
     int rc;
@@ -96,6 +97,11 @@ static int run(const char *op, const char *k, uint32_t idx)
              : op[0] == 'a' ? json_arr_get_int64(&ctx, idx, &lv)
              : json_root_get_int64(&ctx, &lv);
         snprintf(out, sizeof(out), "i=%lld", (long long)lv);
+    } else if (!strcmp(op, "ou") || !strcmp(op, "aU") || !strcmp(op, "ru")) {
+        rc = op[0] == 'o' ? json_obj_get_uint64(&ctx, k, &uv)
+             : op[0] == 'a' ? json_arr_get_uint64(&ctx, idx, &uv)
+             : json_root_get_uint64(&ctx, &uv);
+        snprintf(out, sizeof(out), "i=%llu", (unsigned long long)uv);
     } else if (!strcmp(op, "od") || !strcmp(op, "ad") || !strcmp(op, "rd")) {
         rc = op[0] == 'o' ? json_obj_get_double(&ctx, k, &dv)
              : op[0] == 'a' ? json_arr_get_double(&ctx, idx, &dv)

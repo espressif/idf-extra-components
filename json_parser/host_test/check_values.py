@@ -7,7 +7,7 @@ compared. Usage: check_values.py <api_walk-binary> <JSONTestSuite dir>"""
 import glob, json, math, os, struct, subprocess, sys
 
 JPX, SUITE = sys.argv[1], sys.argv[2]
-INT32 = (-2**31, 2**31 - 1); INT64 = (-2**63, 2**63 - 1)
+INT32 = (-2**31, 2**31 - 1); INT64 = (-2**63, 2**63 - 1); UINT64_MAX = 2**64 - 1
 hx = lambda s: s.encode('utf-8').hex() or "-"
 
 class Obj(dict):
@@ -29,6 +29,8 @@ class Walker:
             if INT32[0] <= v <= INT32[1]: self.script.append(f"{cmd['i']} {arg}"); self.expect.append((label, 'i', v))
             elif INT64[0] <= v <= INT64[1]: self.script.append(f"{cmd['l']} {arg}"); self.expect.append((label, 'i', v))
             else: self.double(cmd, arg, v, label)
+            if INT64[1] < v <= UINT64_MAX:   # also exact through the unsigned accessor
+                self.script.append(f"{cmd['u']} {arg}"); self.expect.append((label + " uint64", 'i', v))
         elif isinstance(v, float):
             self.double(cmd, arg, v, label)
         elif isinstance(v, str):
@@ -45,8 +47,8 @@ class Walker:
         self.script.append(f"{cmd['d']} {arg}")
         self.expect.append((label, 'd', f) if math.isfinite(f) else (label, 'err', None))   # outside double: the accessor fails
     def walk(self, v, key=None, idx=None, path="$"):
-        OBJ = dict(b='ob', i='oi', l='ol', d='od', s='os', n='sl', N='on'); ARR = dict(b='ab', i='ai', l='aL', d='ad', s='as', n='al', N='an')
-        ROOT = dict(b='rb', i='ri', l='rl', d='rd', s='rs', n='rn', N='rN')
+        OBJ = dict(b='ob', i='oi', l='ol', u='ou', d='od', s='os', n='sl', N='on'); ARR = dict(b='ab', i='ai', l='aL', u='aU', d='ad', s='as', n='al', N='an')
+        ROOT = dict(b='rb', i='ri', l='rl', u='ru', d='rd', s='rs', n='rn', N='rN')
         if isinstance(v, dict):
             if key is not None: self.script.append(f"oo {hx(key)}"); self.expect.append((path, 'ok', None))
             elif idx is not None: self.script.append(f"aO {idx}"); self.expect.append((path, 'ok', None))
