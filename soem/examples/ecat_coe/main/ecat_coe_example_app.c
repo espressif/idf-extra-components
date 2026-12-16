@@ -3,13 +3,13 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+#include <ctype.h>
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
-#include <stdio.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/message_buffer.h"
@@ -90,9 +90,7 @@ static void example_advance_chase_light(uint8_t *data, size_t size)
 
 esp_err_t example_app_init(ecx_contextt *ecat_ctx)
 {
-    if (ecat_ctx == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
+    ESP_LOGI(TAG, "Initializing application I/O control logic...");
     s_io = calloc((size_t)ecat_ctx->slavecount + 1U, sizeof(*s_io)); /* Index zero reserved. */
     if (s_io == NULL) {
         return ESP_ERR_NO_MEM;

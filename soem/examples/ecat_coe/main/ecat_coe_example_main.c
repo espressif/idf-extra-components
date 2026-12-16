@@ -21,9 +21,10 @@
 #include "ecat_coe_example_app.h"
 
 #define ETH_LINK_UP_BIT             BIT0
+#define ECAT_PDO_READY_BIT          BIT1 /* PDO task has completed at least one valid exchange in SAFE-OP. */
+#define ECAT_APP_ACTIVE_BIT         BIT2 /* PDO task can execute field I/O application logic. */
 
 #define LIMIT_PRT_NUM_OD_OBJ        32
-#define STATE_REQ_CHECK_POLL_MS     10
 #define ECAT_GROUP_IDX              0 /* SOEM group 0, mapped as all slaves. */
 #define ECAT_IOMAP_SIZE             4096
 #define PDO_CYCLE_PERIOD_US         1000U /* 1 ms scheduling requires CONFIG_FREERTOS_HZ=1000. */
@@ -32,57 +33,46 @@
 #define MBX_HANDLER_WORK_LIMIT      4 /* Maximum mailbox operations per PDO cycle. */
 
 static const char *TAG = "ecat_coe";
-static EventGroupHandle_t s_eth_events;
-static ecx_contextt *s_ecat_ctx; /* SOEM allocates the context from the heap during initialization. */
+static EventGroupHandle_t s_events;
+static ecx_contextt *s_ecat_ctx; /* Allocated from heap during soem initialization. */
 static uint8_t s_iomap[ECAT_IOMAP_SIZE];
-static int s_expected_wkc;
+static int s_expected_wkc; /* Expected WKC for LRW process data frame. */
 static OSAL_THREAD_HANDLE s_pdo_thread;
 
-static void eth_event_handler(void *arg, esp_event_base_t event_base,
-                              int32_t event_id, void *event_data)
+static void eth_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
 {
     (void)arg;
     (void)event_base;
-
     esp_eth_handle_t eth_handle = *(esp_eth_handle_t *)event_data;
 
     switch (event_id) {
     case ETHERNET_EVENT_CONNECTED: {
         uint8_t mac_addr[6] = {0};
-
         (void)esp_eth_ioctl(eth_handle, ETH_CMD_G_MAC_ADDR, mac_addr);
         ESP_LOGI(TAG, "Ethernet Link Up!");
         ESP_LOGI(TAG, "MAC %02x:%02x:%02x:%02x:%02x:%02x",
-                 mac_addr[0], mac_addr[1], mac_addr[2],
-                 mac_addr[3], mac_addr[4], mac_addr[5]);
-        xEventGroupSetBits(s_eth_events, ETH_LINK_UP_BIT);
+                 mac_addr[0], mac_addr[1], mac_addr[2], mac_addr[3], mac_addr[4], mac_addr[5]);
+        xEventGroupSetBits(s_events, ETH_LINK_UP_BIT);
         break;
     }
-
     case ETHERNET_EVENT_DISCONNECTED:
         ESP_LOGW(TAG, "Ethernet Link Down!");
-        xEventGroupClearBits(s_eth_events, ETH_LINK_UP_BIT);
+        xEventGroupClearBits(s_events, ETH_LINK_UP_BIT);
         break;
-
     default:
         break;
     }
 }
 
-/* Initialize the internal EMAC with an external IP101 PHY. */
-static esp_err_t example_eth_init(esp_eth_handle_t *eth_handle_out)
+static esp_err_t example_eth_init(esp_eth_handle_t *out_eth_hdl)
 {
-    if (eth_handle_out == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
     eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
     eth_esp32_emac_config_t emac_config = ETH_ESP32_EMAC_DEFAULT_CONFIG();
     esp_eth_mac_t *mac = esp_eth_mac_new_esp32(&emac_config, &mac_config);
     ESP_ERROR_CHECK(mac ? ESP_OK : ESP_ERR_NO_MEM);
 
-    /* Use ESP32-P4 default RMII pins and PHY settings required by example hardware.
-       IP101 is supported by the generic IEEE 802.3 PHY driver. */
+    /* Set board-specific PHY address and reset GPIO (default for ESP32-P4 EV board).
+       IP101 is supported by generic IEEE 802.3 PHY driver. */
     eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
     phy_config.phy_addr = 1;
     phy_config.reset_gpio_num = 51;
@@ -93,53 +83,52 @@ static esp_err_t example_eth_init(esp_eth_handle_t *eth_handle_out)
     esp_eth_handle_t eth_handle = NULL;
     ESP_ERROR_CHECK(esp_eth_driver_install(&eth_config, &eth_handle));
 
-    *eth_handle_out = eth_handle;
+    *out_eth_hdl = eth_handle;
     return ESP_OK;
 }
 
-/* Request a PRE-OP or SAFE-OP state transition. Repeatedly check until timeout whether state reached or not.
-   Return when slave reach the exact requested state without AL ERROR. */
-static esp_err_t example_request_state(uint16_t slave_idx, uint16_t state_req)
+/* Request PRE-OP or SAFE-OP or OP and poll until every target reaches the requested state
+   without AL error or the timeout expires.
+   Notes:
+   - For an OP request, cyclic PDO exchange must already be running.
+   - Use ecx_statecheck() to avoid querying unrelated slaves for a single-slave request.
+     Use ecx_readstate() to refresh all individual slave states for a broadcast request (slave index 0).
+   - Check each slave descriptor's .state field directly, as it includes the latest AL error flag,
+     which both functions exclude from their return values. */
+static esp_err_t example_request_state(uint16_t slave_idx, uint16_t requested_state)
 {
     if (slave_idx > s_ecat_ctx->slavecount) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    ec_slavet *slave = &s_ecat_ctx->slavelist[slave_idx];
-
-    slave->state = state_req; /* Set target state. */
-    int wkc = ecx_writestate(s_ecat_ctx, slave_idx);
-    if (wkc <= 0) {
+    s_ecat_ctx->slavelist[slave_idx].state = requested_state; /* Set target state. */
+    if (ecx_writestate(s_ecat_ctx, slave_idx) <= 0) {
         return ESP_FAIL;
     }
 
     osal_timert deadline;
-    osal_timer_start(&deadline, EC_TIMEOUTSTATE); /* Set deadline timepoint in us. */
-    do {
-        if (slave_idx == 0) { /* If state request is for all slaves. */
-            (void)ecx_readstate(s_ecat_ctx); /* Refresh every individual slave descriptor. */
-
-            bool all_done = true;
-            for (uint16_t slv_idx = 1; slv_idx <= s_ecat_ctx->slavecount; slv_idx++) {
-                if (s_ecat_ctx->slavelist[slv_idx].state != state_req) {
-                    all_done = false;
+    osal_timer_start(&deadline, EC_TIMEOUTSTATE);
+    while (!osal_timer_is_expired(&deadline)) {
+        bool done;
+        if (slave_idx == 0U) {
+            (void)ecx_readstate(s_ecat_ctx);
+            done = true;
+            for (uint16_t i = 1; i <= s_ecat_ctx->slavecount; i++) {
+                if (s_ecat_ctx->slavelist[i].state != requested_state) {
+                    done = false;
                     break;
                 }
             }
-            if (all_done) {
-                return ESP_OK;
-            }
-        } else { /* If state request is only for a specific slave. */
-            /* ecx_statecheck() returns only the base state without the error flag,
-               but stores the complete AL Status and AL Status Code in slave descriptor. */
-            (void)ecx_statecheck(s_ecat_ctx, slave_idx, state_req, EC_TIMEOUTRET);
-            if (slave->state == state_req) {
-                return ESP_OK;
-            }
+        } else {
+            (void)ecx_statecheck(s_ecat_ctx, slave_idx, requested_state, EC_TIMEOUTRET);
+            done = s_ecat_ctx->slavelist[slave_idx].state == requested_state;
         }
-
-        (void)osal_usleep(STATE_REQ_CHECK_POLL_MS * 1000U); /* No real-time requirement. */
-    } while (!osal_timer_is_expired(&deadline));
+        if (done) {
+            return ESP_OK;
+        }
+        (void)osal_usleep(10000U);
+    }
+    ESP_LOGE(TAG, "State transition to 0x%02x timed out!", (unsigned)requested_state);
     return ESP_ERR_TIMEOUT;
 }
 
@@ -226,7 +215,8 @@ static void example_print_slaves_bringup_info(void)
     ESP_LOGI(TAG, "SII inspection and mailbox SM configuration completed in INIT!");
 }
 
-/* Helper func. Print SOEM error-list. */
+/* Drain and log SOEM protocol errors queued by failed mailbox/CoE operations.
+   Cyclic PDO WKC mismatches do not necessarily create entries in this queue. */
 static void example_log_soem_errors(void)
 {
     while (s_ecat_ctx->ecaterror) {
@@ -237,18 +227,14 @@ static void example_log_soem_errors(void)
         ESP_LOGE(TAG, "SOEM: %s", error);
     }
 }
+
 /* Read a fixed-size OD entry through normal SDO Upload.
    size is the expected entry data size. ecx_SDOread() stores the actual
    received size in size_ret, and this helper reports a size mismatch.
    out_data contains raw EtherCAT byte order; the caller must apply etohs(),
    etohl(), or etohll() when interpreting multi-byte scalar values. */
-static esp_err_t example_read_od(uint16_t slave_idx, uint16_t od_idx, uint8_t od_subidx,
-                                 int size, void *out_data)
+static esp_err_t example_read_od(uint16_t slave_idx, uint16_t od_idx, uint8_t od_subidx, int size, void *out_data)
 {
-    if ((out_data == NULL) || (size <= 0)) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
     int size_ret = size;
     int wkc = ecx_SDOread(s_ecat_ctx, slave_idx, od_idx, od_subidx,
                           FALSE, &size_ret, out_data, EC_TIMEOUTRXM);
@@ -402,73 +388,24 @@ static void example_print_iomap_info(int iomap_size)
     ESP_LOGI(TAG, "IOMAP construction completed in PRE-OP!");
 }
 
-static esp_err_t example_request_state_op(void)
+/* SOEM real-time PDO thread. */
+static OSAL_THREAD_FUNC_RT example_pdo_thread(void *arg)
 {
-    if (s_ecat_ctx->slavelist[0].state != EC_STATE_SAFE_OP) {
-        ESP_LOGE(TAG, "Cannot request OP from state 0x%02x!", s_ecat_ctx->slavelist[0].state);
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    ESP_LOGI(TAG, "Completing one valid PDO exchange before requesting OP...");
-    (void)ecx_send_processdata(s_ecat_ctx);
-    int wkc = ecx_receive_processdata(s_ecat_ctx, EC_TIMEOUTRET);
-
-    if (wkc != s_expected_wkc) {
-        ESP_LOGE(TAG, "Initial PDO exchange failed: WKC=%d, expected=%d", wkc, s_expected_wkc);
-        return ESP_FAIL;
-    }
-    ESP_LOGI(TAG, "Initial PDO exchange in SAFE-OP succeeded!");
-
-    ESP_LOGI(TAG, "Requesting OP while maintaining PDO exchange...");
-    s_ecat_ctx->slavelist[0].state = EC_STATE_OPERATIONAL;
-    int state_wkc = ecx_writestate(s_ecat_ctx, 0);
-    if (state_wkc <= 0) {
-        return ESP_FAIL;
-    }
-
-    osal_timert deadline;
-    osal_timer_start(&deadline, EC_TIMEOUTSTATE);
-    while (!osal_timer_is_expired(&deadline)) {
-        /* Strict cycle timing is not required here; just keep feeding valid PDOs
-           and verify successful communication before each state check. */
-        (void)ecx_send_processdata(s_ecat_ctx);
-        wkc = ecx_receive_processdata(s_ecat_ctx, EC_TIMEOUTRET);
-
-        if (wkc != s_expected_wkc) {
-            ESP_LOGE(TAG, "PDO exchange during OP transition failed: WKC=%d, expected=%d", wkc, s_expected_wkc);
-            return ESP_FAIL;
-        }
-
-        (void)ecx_readstate(s_ecat_ctx); /* Refresh every individual slave state. */
-
-        bool all_op = true;
-        for (uint16_t slave_idx = 1; slave_idx <= s_ecat_ctx->slavecount; slave_idx++) {
-            if (s_ecat_ctx->slavelist[slave_idx].state != EC_STATE_OPERATIONAL) {
-                all_op = false;
-                break;
-            }
-        }
-        if (all_op) {
-            ESP_LOGI(TAG, "All slaves reached OP!");
-            return ESP_OK;
-        }
-
-        (void)osal_usleep(PDO_CYCLE_PERIOD_US);
-    }
-    ESP_LOGE(TAG, "OP transition failed due to timeout!");
-    return ESP_ERR_TIMEOUT;
-}
-
-static void example_run_cyclic_pdo(void)
-{
+    (void)arg;
+    bool pdo_ready = false;
+    bool app_active = false;
+    uint32_t fail_cnt = 0;
+    uint32_t cycle = 0;
+    ec_timet cycle_next;
     ec_timet cycle_gap;
     osal_timespec_from_usec(PDO_CYCLE_PERIOD_US, &cycle_gap);
-    ec_timet cycle_next;
-    uint32_t cycle = 0;
-    uint32_t fail_cnt = 0;
 
-    ESP_LOGI(TAG, "Cyclic PDO started: period=%u us, expected WKC=%d...", PDO_CYCLE_PERIOD_US, s_expected_wkc);
+    ESP_LOGI(TAG, "Cyclic PDO started in SAFE-OP: period=%u us, expected WKC=%d...", PDO_CYCLE_PERIOD_US, s_expected_wkc);
 
+    ec_groupt *group = &s_ecat_ctx->grouplist[ECAT_GROUP_IDX];
+    if ((group->outputs != NULL) && (group->Obytes > 0)) {
+        memset(group->outputs, 0, group->Obytes);
+    }
     osal_get_monotonic_time(&cycle_next);
     (void)ecx_send_processdata(s_ecat_ctx); /* Prime the receive/send pipeline. */
     while (true) {
@@ -477,6 +414,10 @@ static void example_run_cyclic_pdo(void)
 
         int wkc = ecx_receive_processdata(s_ecat_ctx, EC_TIMEOUTRET);
         cycle++;
+        if (!app_active) {
+            EventBits_t bits = xEventGroupGetBits(s_events);
+            app_active = (bits & ECAT_APP_ACTIVE_BIT) != 0U;
+        }
 
         if (wkc != s_expected_wkc) {
             fail_cnt++;
@@ -489,83 +430,68 @@ static void example_run_cyclic_pdo(void)
                 ESP_LOGI(TAG, "PDO WKC recovered after %" PRIu32 " failures", fail_cnt);
                 fail_cnt = 0;
             }
+            if (!pdo_ready) {
+                pdo_ready = true;
+                xEventGroupSetBits(s_events, ECAT_PDO_READY_BIT); /* Set on first valid exchange. */
+            }
 
-            /* User-customizable application logic. Example strategy: DIN edge logging. */
-            example_app_snapshot_inputs(cycle);
+            if (app_active) {
+                example_app_snapshot_inputs(cycle);
+            }
         }
 
-        /* Cyclically handle mailbox messages through PDO thread. */
-        (void)ecx_mbxhandler(s_ecat_ctx, ECAT_GROUP_IDX, MBX_HANDLER_WORK_LIMIT);
+        (void)ecx_mbxhandler(s_ecat_ctx, ECAT_GROUP_IDX, MBX_HANDLER_WORK_LIMIT); /* Cyclically handle mailbox messages through PDO thread. */
 
-        /* User-customizable application logic. Example strategy: DOUT running light. */
-        example_app_prepare_outputs(cycle);
+        if (app_active) {
+            example_app_prepare_outputs(cycle);
+        }
 
         (void)ecx_send_processdata(s_ecat_ctx);
     }
 }
 
-/* Real-time soem thread. */
-static OSAL_THREAD_FUNC_RT example_pdo_thread(void *arg)
-{
-    (void)arg;
-
-    ec_groupt *group = &s_ecat_ctx->grouplist[ECAT_GROUP_IDX];
-    if ((group->outputs != NULL) && (group->Obytes > 0)) {
-        memset(group->outputs, 0, group->Obytes);
-    }
-
-    ESP_ERROR_CHECK(example_request_state_op());
-
-    ESP_ERROR_CHECK(example_app_start_console());
-
-    example_run_cyclic_pdo();
-}
-
 void app_main(void)
 {
-    /* stage1: Initialize Ethernet and wait for Link-Up. */
-    esp_eth_handle_t eth_handle = NULL;
-    s_eth_events = xEventGroupCreate();
-    ESP_ERROR_CHECK(s_eth_events != NULL ? ESP_OK : ESP_ERR_NO_MEM);
-
+    /* Stage1: Initialize Ethernet and wait for Link-Up. */
+    s_events = xEventGroupCreate();
+    ESP_ERROR_CHECK(s_events != NULL ? ESP_OK : ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     ESP_ERROR_CHECK(esp_event_handler_register(
                         ETH_EVENT, ESP_EVENT_ANY_ID, eth_event_handler, NULL));
 
+    esp_eth_handle_t eth_handle = NULL;
     ESP_ERROR_CHECK(example_eth_init(&eth_handle));
     ESP_ERROR_CHECK(esp_eth_start(eth_handle));
 
-    /* Wait up to 10 seconds for the physical Ethernet link. */
-    EventBits_t bits = xEventGroupWaitBits(s_eth_events, ETH_LINK_UP_BIT,
-                                           pdFALSE, pdTRUE, pdMS_TO_TICKS(10000));
+    EventBits_t bits = xEventGroupWaitBits(s_events, ETH_LINK_UP_BIT, pdFALSE,
+                                           pdTRUE, pdMS_TO_TICKS(10000));
     ESP_ERROR_CHECK((bits & ETH_LINK_UP_BIT) != 0 ? ESP_OK : ESP_ERR_TIMEOUT);
 
-    /* stage2: Initialize SOEM over the Ethernet driver. */
+    /* Stage2: Initialize SOEM over the Ethernet driver. */
     s_ecat_ctx = esp_soem_init(eth_handle);
     ESP_ERROR_CHECK(s_ecat_ctx != NULL ? ESP_OK : ESP_FAIL);
-    s_ecat_ctx->manualstatechange = 1; /* Disable SOEM's unchecked PRE-OP/SAFE-OP requests; transitions are requested and verified below. */
-    ESP_LOGI(TAG, "IDF-SOEM initialized!");
+    s_ecat_ctx->manualstatechange = 1; /* Disable SOEM's auto state transition since it lacks actual state verification. */
+    ESP_LOGI(TAG, "SOEM component initialized!");
 
-    /* stage3: Discover and initialize all slaves.
-       Assign fixed address, read SII data, config SM for mailbox comm. Request to PRE-OP (uncheck) closed. */
-    int slave_cnt = ecx_config_init(s_ecat_ctx);
+    /* Stage3: Discover and initialize all slaves.
+       Assign fixed address, read SII data, config SM for mailbox comm. */
+    int slave_cnt = ecx_config_init(s_ecat_ctx); /* Skip auto PRE-OP request. */
     ESP_ERROR_CHECK(slave_cnt > 0 ? ESP_OK : ESP_FAIL);
     ESP_LOGI(TAG, "%d EtherCAT slave(s) found", slave_cnt);
 
     /* Print slave's bring-up info. */
     example_print_slaves_bringup_info();
 
-    /* Request for PRE-OP by hand and confirm it. Slave index zero is SOEM's broadcast entry. */
-    ESP_LOGI(TAG, "Manually requesting PRE-OP state transition...");
+    /* Request for PRE-OP by hand and confirm it. */
+    ESP_LOGI(TAG, "Requesting PRE-OP...");
     ESP_ERROR_CHECK(example_request_state(0, EC_STATE_PRE_OP));
     ESP_LOGI(TAG, "All slaves reached PRE-OP!");
 
-    /* stage4: Validate blocking CoE SDO access in PRE-OP. */
+    /* Stage4: Validate blocking CoE SDO access in PRE-OP. */
     ESP_ERROR_CHECK(example_validate_coe_sdo());
 
-    /* stage5: Discover PDO assignments and mappings, configure SMs and FMMUs,
-       and build the process-data IOmap. Request to SAFE-OP (uncheck) closed. */
-    int iomap_size = ecx_config_map_group(s_ecat_ctx, s_iomap, ECAT_GROUP_IDX);
+    /* Stage5: Discover PDO assignments and mappings, configure SMs and FMMUs, and build process-data IOmap.  */
+    int iomap_size = ecx_config_map_group(s_ecat_ctx, s_iomap, ECAT_GROUP_IDX); /* Skip auto SAFE-OP request. */
     ESP_ERROR_CHECK(iomap_size > 0 ? ESP_OK : ESP_FAIL);
     ESP_ERROR_CHECK(iomap_size <= (int)sizeof(s_iomap) ? ESP_OK : ESP_ERR_INVALID_SIZE);
 
@@ -592,17 +518,27 @@ void app_main(void)
     /* Initialize the application control logic. */
     ESP_ERROR_CHECK(example_app_init(s_ecat_ctx));
 
-    /* Request for SAFE-OP by hand and confirm it.
-       Entering SAFE-OP makes each slave validate its process-data SM and FMMU configuration. */
-    ESP_LOGI(TAG, "Manually requesting SAFE-OP state transition...");
+    /* Request for SAFE-OP by hand and confirm it. */
+    ESP_LOGI(TAG, "Requesting SAFE-OP...");
     ESP_ERROR_CHECK(example_request_state(0, EC_STATE_SAFE_OP));
     ESP_LOGI(TAG, "All slaves reached SAFE-OP!");
 
-    /* stage6: Start the PDO RT thread. It owns the OP transition and cyclic network servicing,
-       and starts the interactive console after reaching OP. */
+    /* Stage6: Start the PDO RT thread in SAFE-OP and wait for the first valid exchange. */
     int thread_created = osal_thread_create_rt(&s_pdo_thread, PDO_THREAD_STACK_SIZE,
                                                &example_pdo_thread, NULL);
     ESP_ERROR_CHECK(thread_created == 1 ? ESP_OK : ESP_FAIL);
+
+    bits = xEventGroupWaitBits(s_events, ECAT_PDO_READY_BIT, pdFALSE,
+                               pdTRUE, pdMS_TO_TICKS(1000));
+    ESP_ERROR_CHECK((bits & ECAT_PDO_READY_BIT) != 0U ? ESP_OK : ESP_ERR_TIMEOUT);
+
+    /* Stage7: Request OP while cyclic PDO continues, then activate application services. */
+    ESP_LOGI(TAG, "Requesting OP...");
+    ESP_ERROR_CHECK(example_request_state(0U, EC_STATE_OPERATIONAL));
+    ESP_LOGI(TAG, "All slaves reached OP!");
+
+    xEventGroupSetBits(s_events, ECAT_APP_ACTIVE_BIT);
+    ESP_ERROR_CHECK(example_app_start_console());
 
     /* app_main returns; the PDO and console REPL threads continue running. */
 }
