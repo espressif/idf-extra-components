@@ -250,7 +250,7 @@ static const char *json_tok_number(jparse_ctx_t *jctx, json_tok_t *tok, char *bu
     return copy;
 }
 
-/* The longest int64 is 20 characters; most reals fit 32 */
+/* The longest int64 or uint64 is 20 characters; most reals fit 32 */
 #define JSON_INT_TEXT_MAX   24
 #define JSON_REAL_TEXT_MAX  32
 
@@ -267,6 +267,23 @@ static int json_tok_to_int64(jparse_ctx_t *jctx, json_tok_t *tok, int64_t *val)
         return -OS_FAIL;
     }
     *val = i64;
+    return OS_SUCCESS;
+}
+
+static int json_tok_to_uint64(jparse_ctx_t *jctx, json_tok_t *tok, uint64_t *val)
+{
+    char buf[JSON_INT_TEXT_MAX], *endptr;
+    const char *s = json_tok_number(jctx, tok, buf, sizeof(buf), NULL);
+    /* strtoull() negates a number with a minus sign instead of failing */
+    if (!s || *s == '-') {
+        return -OS_FAIL;
+    }
+    errno = 0;
+    unsigned long long u64 = strtoull(s, &endptr, 10);
+    if (endptr != s + (tok->end - tok->start) || errno == ERANGE) {
+        return -OS_FAIL;
+    }
+    *val = u64;
     return OS_SUCCESS;
 }
 
@@ -459,6 +476,15 @@ int json_obj_get_int64(jparse_ctx_t *jctx, const char *name, int64_t *val)
         return -OS_FAIL;
     }
     return json_tok_to_int64(jctx, tok, val);
+}
+
+int json_obj_get_uint64(jparse_ctx_t *jctx, const char *name, uint64_t *val)
+{
+    json_tok_t *tok = json_obj_get_val_tok(jctx, name, JSMN_PRIMITIVE);
+    if (!tok) {
+        return -OS_FAIL;
+    }
+    return json_tok_to_uint64(jctx, tok, val);
 }
 
 int json_obj_get_float(jparse_ctx_t *jctx, const char *name, float *val)
@@ -655,6 +681,15 @@ int json_arr_get_int64(jparse_ctx_t *jctx, uint32_t index, int64_t *val)
     return json_tok_to_int64(jctx, tok, val);
 }
 
+int json_arr_get_uint64(jparse_ctx_t *jctx, uint32_t index, uint64_t *val)
+{
+    json_tok_t *tok = json_arr_get_val_tok(jctx, index, JSMN_PRIMITIVE);
+    if (!tok) {
+        return -OS_FAIL;
+    }
+    return json_tok_to_uint64(jctx, tok, val);
+}
+
 int json_arr_get_float(jparse_ctx_t *jctx, uint32_t index, float *val)
 {
     json_tok_t *tok = json_arr_get_val_tok(jctx, index, JSMN_PRIMITIVE);
@@ -755,6 +790,12 @@ int json_root_get_int64(jparse_ctx_t *jctx, int64_t *val)
 {
     json_tok_t *tok = json_root_tok(jctx, JSMN_PRIMITIVE);
     return tok ? json_tok_to_int64(jctx, tok, val) : -OS_FAIL;
+}
+
+int json_root_get_uint64(jparse_ctx_t *jctx, uint64_t *val)
+{
+    json_tok_t *tok = json_root_tok(jctx, JSMN_PRIMITIVE);
+    return tok ? json_tok_to_uint64(jctx, tok, val) : -OS_FAIL;
 }
 
 int json_root_get_float(jparse_ctx_t *jctx, float *val)

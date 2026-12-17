@@ -217,6 +217,56 @@ TEST_CASE("booleans are only true and false, null has its own accessor", "[json_
     END();
 }
 
+TEST_CASE("unsigned 64-bit integers", "[json_parser]")
+{
+    uint64_t u;
+    int64_t l;
+    PARSE("{\"zero\":0,\"imax\":9223372036854775807,\"iover\":9223372036854775808,"
+          "\"max\":18446744073709551615,\"over\":18446744073709551616,"
+          "\"neg\":-1,\"negzero\":-0,\"f\":1.5,\"e\":1e3,\"s\":\"1\",\"t\":true,"
+          "\"arr\":[18446744073709551615,-1]}");
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_obj_get_uint64(&jctx, "zero", &u));
+    TEST_ASSERT_TRUE(u == 0);
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_obj_get_uint64(&jctx, "imax", &u));
+    TEST_ASSERT_TRUE(u == 9223372036854775807ULL);
+    /* above INT64_MAX: only the unsigned accessor can read it */
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_int64(&jctx, "iover", &l));
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_obj_get_uint64(&jctx, "iover", &u));
+    TEST_ASSERT_TRUE(u == 9223372036854775808ULL);
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_obj_get_uint64(&jctx, "max", &u));
+    TEST_ASSERT_TRUE(u == 18446744073709551615ULL);
+    /* does not fit: an error, and the value is left alone */
+    u = 7;
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_uint64(&jctx, "over", &u));
+    /* a minus sign is an error, not a wrapped value; -0 included */
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_uint64(&jctx, "neg", &u));
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_uint64(&jctx, "negzero", &u));
+    /* a real number, a string and a literal are not unsigned integers */
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_uint64(&jctx, "f", &u));
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_uint64(&jctx, "e", &u));
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_uint64(&jctx, "s", &u));
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_uint64(&jctx, "t", &u));
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_obj_get_uint64(&jctx, "missing", &u));
+    TEST_ASSERT_TRUE(u == 7);
+    int n;
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_obj_get_array(&jctx, "arr", &n));
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_arr_get_uint64(&jctx, 0, &u));
+    TEST_ASSERT_TRUE(u == 18446744073709551615ULL);
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_arr_get_uint64(&jctx, 1, &u));
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_arr_get_uint64(&jctx, 2, &u));
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_obj_leave_array(&jctx));
+    END();
+    /* a number that ends the text, read from a buffer that is not NUL terminated */
+    char num[] = "184467440737095516159";
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_parse_start(&jctx, num, 20));
+    TEST_ASSERT_EQUAL_INT(OS_SUCCESS, json_root_get_uint64(&jctx, &u));
+    TEST_ASSERT_TRUE(u == 18446744073709551615ULL);
+    END();
+    PARSE("-1");
+    TEST_ASSERT_EQUAL_INT(-OS_FAIL, json_root_get_uint64(&jctx, &u));
+    END();
+}
+
 TEST_CASE("array elements of every type", "[json_parser]")
 {
     int n, i;
