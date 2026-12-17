@@ -7,10 +7,6 @@ from pytest_embedded import Dut
 
 
 @pytest.mark.disable_test(
-    'IDF_TARGET not in ["esp32", "esp32s2", "esp32s3"]',
-    reason='Preserve the previous CI runtime coverage; enable additional hardware targets after runner validation',
-)
-@pytest.mark.disable_test(
     'IDF_TARGET == "esp32s3"',
     reason='Newly selectable ESP32-S3 tests hit serial write timeouts (CI run 38376778030); retain builds pending runner/board investigation',
 )
