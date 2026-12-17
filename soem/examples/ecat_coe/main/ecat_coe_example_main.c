@@ -6,7 +6,6 @@
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "freertos/FreeRTOS.h"
@@ -15,27 +14,23 @@
 #include "esp_log.h"
 #include "esp_eth.h"
 #include "esp_event.h"
-
 #include "esp_soem.h"
+#include "sdkconfig.h"
 
 #include "ecat_coe_example_app.h"
+#include "ecat_coe_example_diag.h"
+#include "ecat_coe_example_console.h"
 
-#define ETH_LINK_UP_BIT             BIT0
-#define ECAT_PDO_READY_BIT          BIT1 /* PDO task has completed at least one valid exchange in SAFE-OP. */
-#define ECAT_APP_ACTIVE_BIT         BIT2 /* PDO task can execute field I/O application logic. */
-
-#define LIMIT_PRT_NUM_OD_OBJ        32
-#define ECAT_GROUP_IDX              0 /* SOEM group 0, mapped as all slaves. */
-#define ECAT_IOMAP_SIZE             4096
-#define PDO_CYCLE_PERIOD_US         1000U /* 1 ms scheduling requires CONFIG_FREERTOS_HZ=1000. */
-#define PDO_THREAD_STACK_SIZE       4096
-
-#define MBX_HANDLER_WORK_LIMIT      4 /* Maximum mailbox operations per PDO cycle. */
+enum {
+    ETH_LINK_UP_BIT = BIT0,
+    ECAT_PDO_READY_BIT = BIT1,  /* PDO task has completed at least one valid exchange in SAFE-OP. */
+    ECAT_APP_ACTIVE_BIT = BIT2, /* PDO task can execute field I/O application logic. */
+};
 
 static const char *TAG = "ecat_coe";
 static EventGroupHandle_t s_events;
 static ecx_contextt *s_ecat_ctx; /* Allocated from heap during soem initialization. */
-static uint8_t s_iomap[ECAT_IOMAP_SIZE];
+static uint8_t s_iomap[CONFIG_EXAMPLE_IOMAP_SIZE];
 static int s_expected_wkc; /* Expected WKC for LRW process data frame. */
 static OSAL_THREAD_HANDLE s_pdo_thread;
 
@@ -132,262 +127,6 @@ static esp_err_t example_request_state(uint16_t slave_idx, uint16_t requested_st
     return ESP_ERR_TIMEOUT;
 }
 
-static void example_print_slaves_bringup_info(void)
-{
-    ESP_LOGI(TAG, "Printing bring-up information for all slaves...");
-
-    for (uint16_t slave_idx = 1; slave_idx <= s_ecat_ctx->slavecount; slave_idx++) {
-        const ec_slavet *slave = &s_ecat_ctx->slavelist[slave_idx];
-
-        /* Print which slave is being inspected. */
-        ESP_LOGI(TAG,
-                 "Slave %u: name=\"%s\", configured address=0x%04x",
-                 slave_idx,
-                 slave->name,
-                 slave->configadr);
-
-        /* Print slave's digital identity. */
-        ESP_LOGI(TAG,
-                 "SII identity: vendor=0x%08" PRIx32
-                 ", product=0x%08" PRIx32
-                 ", revision=0x%08" PRIx32
-                 ", serial=0x%08" PRIx32,
-                 slave->eep_man,
-                 slave->eep_id,
-                 slave->eep_rev,
-                 slave->eep_ser);
-
-        /* Print slave's supported mailbox protocols and details. */
-        ESP_LOGI(TAG,
-                 "SII mailbox protocols: 0x%04x%s%s%s%s%s%s",
-                 slave->mbx_proto,
-                 (slave->mbx_proto & ECT_MBXPROT_AOE) ? " AoE" : "",
-                 (slave->mbx_proto & ECT_MBXPROT_EOE) ? " EoE" : "",
-                 (slave->mbx_proto & ECT_MBXPROT_COE) ? " CoE" : "",
-                 (slave->mbx_proto & ECT_MBXPROT_FOE) ? " FoE" : "",
-                 (slave->mbx_proto & ECT_MBXPROT_SOE) ? " SoE" : "",
-                 (slave->mbx_proto & ECT_MBXPROT_VOE) ? " VoE" : "");
-
-        bool has_siicat30 = ecx_siifind(s_ecat_ctx, slave_idx, ECT_SII_GENERAL) > 0;
-        ESP_LOGI(TAG, "SII General category 30: %s", has_siicat30 ? "present" : "not present");
-        if (has_siicat30) {
-            if (slave->mbx_proto & ECT_MBXPROT_COE) {
-                ESP_LOGI(TAG, "CoE details: 0x%02x%s%s%s", slave->CoEdetails,
-                         (slave->CoEdetails & ECT_COEDET_SDO) ? " <SDO>" : "",
-                         (slave->CoEdetails & ECT_COEDET_SDOINFO) ? " <SDO Info>" : "",
-                         (slave->CoEdetails & ECT_COEDET_SDOCA) ? " <Complete Access>" : "");
-            }
-            if (slave->mbx_proto & ECT_MBXPROT_FOE) {
-                ESP_LOGI(TAG, "FoE details: 0x%02x", slave->FoEdetails);
-            }
-            if (slave->mbx_proto & ECT_MBXPROT_EOE) {
-                ESP_LOGI(TAG, "EoE details: 0x%02x", slave->EoEdetails);
-            }
-            if (slave->mbx_proto & ECT_MBXPROT_SOE) {
-                ESP_LOGI(TAG, "SoE details: 0x%02x", slave->SoEdetails);
-            }
-        }
-
-        /* Print slave's SM configs for mailbox communication.
-           The ETG standard specifies SM0 as the Receive Mailbox, and SM1 as the Transmit Mailbox. */
-        bool has_siicat41 = ecx_siifind(s_ecat_ctx, slave_idx, ECT_SII_SM) > 0;
-        ESP_LOGI(TAG, "SII SyncManager category 41: %s", has_siicat41 ? "present" : "not present");
-
-        bool can_mbx_comm = (slave->mbx_l > 0) && (slave->mbx_rl > 0);
-        if (can_mbx_comm) {
-            for (uint8_t sm_idx = 0; sm_idx < 2; sm_idx++) {
-                const ec_smt *sm = &slave->SM[sm_idx];
-                const char *mbx_dir = (sm_idx == 0) ? "Rx Mailbox (M2S)" : "Tx Mailbox (S2M)";
-
-                ESP_LOGI(TAG,
-                         "SM%u for %s: address=0x%04x, length=%u, flags=0x%08" PRIx32,
-                         sm_idx,
-                         mbx_dir,
-                         etohs(sm->StartAddr),
-                         etohs(sm->SMlength),
-                         etohl(sm->SMflags));
-            }
-        } else {
-            ESP_LOGI(TAG, "No bidirectional standard mailbox available");
-        }
-    }
-
-    ESP_LOGI(TAG, "SII inspection and mailbox SM configuration completed in INIT!");
-}
-
-/* Drain and log SOEM protocol errors queued by failed mailbox/CoE operations.
-   Cyclic PDO WKC mismatches do not necessarily create entries in this queue. */
-static void example_log_soem_errors(void)
-{
-    while (s_ecat_ctx->ecaterror) {
-        const char *error = ecx_elist2string(s_ecat_ctx);
-        if (error[0] == '\0') {
-            break;
-        }
-        ESP_LOGE(TAG, "SOEM: %s", error);
-    }
-}
-
-/* Read a fixed-size OD entry through normal SDO Upload.
-   size is the expected entry data size. ecx_SDOread() stores the actual
-   received size in size_ret, and this helper reports a size mismatch.
-   out_data contains raw EtherCAT byte order; the caller must apply etohs(),
-   etohl(), or etohll() when interpreting multi-byte scalar values. */
-static esp_err_t example_read_od(uint16_t slave_idx, uint16_t od_idx, uint8_t od_subidx, int size, void *out_data)
-{
-    int size_ret = size;
-    int wkc = ecx_SDOread(s_ecat_ctx, slave_idx, od_idx, od_subidx,
-                          FALSE, &size_ret, out_data, EC_TIMEOUTRXM);
-    if (wkc <= 0) {
-        ESP_LOGE(TAG, "Slave %u: SDO 0x%04x:%02x read failed, WKC=%d", slave_idx, od_idx, od_subidx, wkc);
-        example_log_soem_errors();
-        return ESP_FAIL;
-    }
-    if (size_ret != size) {
-        ESP_LOGE(TAG, "Slave %u: SDO 0x%04x:%02x returned size=%d, expected=%d", slave_idx, od_idx, od_subidx, size_ret, size);
-        return ESP_ERR_INVALID_SIZE;
-    }
-    return ESP_OK;
-}
-
-static esp_err_t example_enumerate_od(uint16_t slave_idx)
-{
-    /* ec_ODlistt is too large for a normal FreeRTOS task stack. */
-    ec_ODlistt *od_list = calloc(1, sizeof(*od_list));
-    if (od_list == NULL) {
-        return ESP_ERR_NO_MEM;
-    }
-
-    int wkc = ecx_readODlist(s_ecat_ctx, slave_idx, od_list);
-    if ((wkc <= 0) || (od_list->Entries == 0)) {
-        ESP_LOGE(TAG, "Slave %u: OD enumeration failed, WKC=%d, objects=%u", slave_idx, wkc, od_list->Entries);
-        example_log_soem_errors();
-        free(od_list);
-        return ESP_FAIL;
-    }
-    ESP_LOGI(TAG, "Slave %u: SDO Info found %u OD objects", slave_idx, od_list->Entries);
-
-    uint16_t print_obj_cnt = od_list->Entries;
-    /* Slaves can have hundreds of OD objects; verbose UART logging across multiple slaves slows down startup. */
-    if (print_obj_cnt > LIMIT_PRT_NUM_OD_OBJ) {
-        print_obj_cnt = LIMIT_PRT_NUM_OD_OBJ;
-        ESP_LOGI(TAG,
-                 "Slave %u: printing only the first %u OD objects; "
-                 "%u additional objects are omitted from the log to avoid excessive console output",
-                 slave_idx, (unsigned)print_obj_cnt, (unsigned)(od_list->Entries - LIMIT_PRT_NUM_OD_OBJ));
-    }
-
-    for (uint16_t obj = 0; obj < print_obj_cnt; obj++) {
-        ESP_LOGI(TAG, "Slave %u: OD[%u]=0x%04x", slave_idx, obj, od_list->Index[obj]);
-    }
-
-    free(od_list);
-    return ESP_OK;
-}
-
-/* Smoke test. */
-static esp_err_t example_validate_coe_sdo(void)
-{
-    ESP_LOGI(TAG, "Validating CoE SDO access if any slave supports...");
-    bool has_sdo_slave = false;
-    for (uint16_t slave_idx = 1; slave_idx <= s_ecat_ctx->slavecount; slave_idx++) {
-        const ec_slavet *slave = &s_ecat_ctx->slavelist[slave_idx];
-        if (!(slave->mbx_proto & ECT_MBXPROT_COE)) {
-            ESP_LOGI(TAG, "Slave %u does not support CoE", slave_idx);
-            continue;
-        }
-        if (!(slave->CoEdetails & ECT_COEDET_SDO)) {
-            ESP_LOGI(TAG, "Slave %u supports CoE but does not advertise SDO", slave_idx);
-            continue;
-        }
-        has_sdo_slave = true;
-        esp_err_t err = ESP_OK;
-
-        if (slave->CoEdetails & ECT_COEDET_SDOINFO) {
-            ESP_LOGI(TAG, "Slave %u: enumerating OD object indexes via SDO Info...", slave_idx);
-            err = example_enumerate_od(slave_idx);
-            if (err != ESP_OK) {
-                return err;
-            }
-        } else {
-            ESP_LOGI(TAG, "Slave %u does not advertise SDO Info; skipping OD enumeration", slave_idx);
-        }
-
-        ESP_LOGI(TAG, "Slave %u: reading mandatory OD item-in-object via normal SDO Upload...", slave_idx);
-        uint32_t device_type = 0;
-        err = example_read_od(slave_idx, 0x1000, 0x00, sizeof(device_type), &device_type);
-        if (err != ESP_OK) {
-            return err;
-        }
-        device_type = etohl(device_type);
-        ESP_LOGI(TAG, "Slave %u: SDO 0x1000:00 Device Type=0x%08" PRIx32, slave_idx, device_type);
-
-        uint32_t product_code = 0;
-        err = example_read_od(slave_idx, 0x1018, 0x02, sizeof(product_code), &product_code);
-        if (err != ESP_OK) {
-            return err;
-        }
-        product_code = etohl(product_code);
-        ESP_LOGI(TAG, "Slave %u: SDO 0x1018:02 Product Code=0x%08" PRIx32, slave_idx, product_code);
-    }
-    if (!has_sdo_slave) {
-        ESP_LOGE(TAG, "No CoE SDO-capable slave found");
-        return ESP_ERR_NOT_FOUND;
-    }
-
-    ESP_LOGI(TAG, "CoE SDO validation in PRE-OP completed!");
-    return ESP_OK;
-}
-
-static void example_print_iomap_info(int iomap_size)
-{
-    ESP_LOGI(TAG, "Printing the constructed iomap information...");
-
-    const ec_groupt *group = &s_ecat_ctx->grouplist[ECAT_GROUP_IDX];
-    ESP_LOGI(TAG,
-             "Group %u IOmap: total=%d, outputs=%" PRIu32
-             ", inputs=%" PRIu32 ", mailbox status=%" PRId32
-             ", expected WKC=%d",
-             ECAT_GROUP_IDX,
-             iomap_size,
-             group->Obytes,
-             group->Ibytes,
-             (int32_t)group->mbxstatuslength,
-             s_expected_wkc);
-
-    ESP_LOGI(TAG, "Printing configured SM & FMMU for process data comm for all slaves...");
-    for (uint16_t slave_idx = 1; slave_idx <= s_ecat_ctx->slavecount; slave_idx++) {
-        const ec_slavet *slave = &s_ecat_ctx->slavelist[slave_idx];
-
-        ESP_LOGI(TAG, "Slave %u process data: outputs=%u bits, inputs=%u bits", slave_idx, slave->Obits, slave->Ibits);
-
-        for (uint8_t sm_idx = 0; sm_idx < EC_MAXSM; sm_idx++) {
-            uint8_t sm_type = slave->SMtype[sm_idx];
-            if ((sm_type != 3) && (sm_type != 4)) {
-                continue;
-            }
-            const ec_smt *sm = &slave->SM[sm_idx];
-            const char *dir = (sm_type == 3) ? "RxPDO (M2S outputs)" : "TxPDO (S2M inputs)";
-            ESP_LOGI(TAG, "Slave %u SM%u for %s: address=0x%04x, length=%u, flags=0x%08" PRIx32,
-                     slave_idx, sm_idx, dir,
-                     etohs(sm->StartAddr), etohs(sm->SMlength), etohl(sm->SMflags));
-        }
-
-        for (uint8_t fmmu_idx = 0; fmmu_idx < EC_MAXFMMU; fmmu_idx++) {
-            const ec_fmmut *fmmu = &slave->FMMU[fmmu_idx];
-            if (!fmmu->FMMUactive) {
-                continue;
-            }
-            ESP_LOGI(TAG, "Slave %u FMMU%u: logical=0x%08" PRIx32 ", length=%u, logical bits=%u..%u, physical=0x%04x.%u, type=%u",
-                     slave_idx, fmmu_idx, etohl(fmmu->LogStart),
-                     etohs(fmmu->LogLength), fmmu->LogStartbit, fmmu->LogEndbit,
-                     etohs(fmmu->PhysStart), fmmu->PhysStartBit, fmmu->FMMUtype);
-        }
-    }
-
-    ESP_LOGI(TAG, "IOMAP construction completed in PRE-OP!");
-}
-
 /* SOEM real-time PDO thread. */
 static OSAL_THREAD_FUNC_RT example_pdo_thread(void *arg)
 {
@@ -398,11 +137,11 @@ static OSAL_THREAD_FUNC_RT example_pdo_thread(void *arg)
     uint32_t cycle = 0;
     ec_timet cycle_next;
     ec_timet cycle_gap;
-    osal_timespec_from_usec(PDO_CYCLE_PERIOD_US, &cycle_gap);
+    osal_timespec_from_usec(CONFIG_EXAMPLE_PDO_CYCLE_PERIOD_US, &cycle_gap);
 
-    ESP_LOGI(TAG, "Cyclic PDO started in SAFE-OP: period=%u us, expected WKC=%d...", PDO_CYCLE_PERIOD_US, s_expected_wkc);
+    ESP_LOGI(TAG, "Cyclic PDO started in SAFE-OP: period=%d us, expected WKC=%d...", CONFIG_EXAMPLE_PDO_CYCLE_PERIOD_US, s_expected_wkc);
 
-    ec_groupt *group = &s_ecat_ctx->grouplist[ECAT_GROUP_IDX];
+    ec_groupt *group = &s_ecat_ctx->grouplist[0];
     if ((group->outputs != NULL) && (group->Obytes > 0)) {
         memset(group->outputs, 0, group->Obytes);
     }
@@ -436,14 +175,14 @@ static OSAL_THREAD_FUNC_RT example_pdo_thread(void *arg)
             }
 
             if (app_active) {
-                example_app_snapshot_inputs(cycle);
+                example_app_handle_inputs(cycle);
             }
         }
 
-        (void)ecx_mbxhandler(s_ecat_ctx, ECAT_GROUP_IDX, MBX_HANDLER_WORK_LIMIT); /* Cyclically handle mailbox messages through PDO thread. */
+        (void)ecx_mbxhandler(s_ecat_ctx, 0, 4); /* Handle at most four mailbox operations per PDO cycle. */
 
         if (app_active) {
-            example_app_prepare_outputs(cycle);
+            example_app_handle_outputs(cycle);
         }
 
         (void)ecx_send_processdata(s_ecat_ctx);
@@ -480,7 +219,7 @@ void app_main(void)
     ESP_LOGI(TAG, "%d EtherCAT slave(s) found", slave_cnt);
 
     /* Print slave's bring-up info. */
-    example_print_slaves_bringup_info();
+    example_diag_print_slaves_bringup_info(s_ecat_ctx);
 
     /* Request for PRE-OP by hand and confirm it. */
     ESP_LOGI(TAG, "Requesting PRE-OP...");
@@ -488,19 +227,18 @@ void app_main(void)
     ESP_LOGI(TAG, "All slaves reached PRE-OP!");
 
     /* Stage4: Validate blocking CoE SDO access in PRE-OP. */
-    ESP_ERROR_CHECK(example_validate_coe_sdo());
+    ESP_ERROR_CHECK(example_diag_validate_coe_sdo(s_ecat_ctx));
 
     /* Stage5: Discover PDO assignments and mappings, configure SMs and FMMUs, and build process-data IOmap.  */
-    int iomap_size = ecx_config_map_group(s_ecat_ctx, s_iomap, ECAT_GROUP_IDX); /* Skip auto SAFE-OP request. */
+    int iomap_size = ecx_config_map_group(s_ecat_ctx, s_iomap, 0); /* Skip auto SAFE-OP request. */
     ESP_ERROR_CHECK(iomap_size > 0 ? ESP_OK : ESP_FAIL);
     ESP_ERROR_CHECK(iomap_size <= (int)sizeof(s_iomap) ? ESP_OK : ESP_ERR_INVALID_SIZE);
-
-    const ec_groupt *group = &s_ecat_ctx->grouplist[ECAT_GROUP_IDX];
+    const ec_groupt *group = &s_ecat_ctx->grouplist[0];
     ESP_ERROR_CHECK((group->Obytes + group->Ibytes) > 0 ? ESP_OK : ESP_ERR_NOT_FOUND);
     s_expected_wkc = (group->outputsWKC * 2) + group->inputsWKC; /* LRW WKC: each output write contributes 2, each input read contributes 1. */
 
-    /* Print constructed iomap info. */
-    example_print_iomap_info(iomap_size);
+    /* Print constructed IOmap info. */
+    example_diag_print_iomap_info(s_ecat_ctx, 0, iomap_size);
 
     /* Add all CoE slaves to cyclic mailbox handler */
     ESP_LOGI(TAG, "Enabling cyclic mailbox handling for CoE SDO slaves...");
@@ -524,8 +262,8 @@ void app_main(void)
     ESP_LOGI(TAG, "All slaves reached SAFE-OP!");
 
     /* Stage6: Start the PDO RT thread in SAFE-OP and wait for the first valid exchange. */
-    int thread_created = osal_thread_create_rt(&s_pdo_thread, PDO_THREAD_STACK_SIZE,
-                                               &example_pdo_thread, NULL);
+    int thread_created = osal_thread_create_rt(
+                             &s_pdo_thread, CONFIG_EXAMPLE_PDO_TASK_STACK_SIZE, &example_pdo_thread, NULL);
     ESP_ERROR_CHECK(thread_created == 1 ? ESP_OK : ESP_FAIL);
 
     bits = xEventGroupWaitBits(s_events, ECAT_PDO_READY_BIT, pdFALSE,
@@ -538,7 +276,7 @@ void app_main(void)
     ESP_LOGI(TAG, "All slaves reached OP!");
 
     xEventGroupSetBits(s_events, ECAT_APP_ACTIVE_BIT);
-    ESP_ERROR_CHECK(example_app_start_console());
+    ESP_ERROR_CHECK(example_console_start(s_ecat_ctx));
 
     /* app_main returns; the PDO and console REPL threads continue running. */
 }
