@@ -1,0 +1,6 @@
+dependencies:
+  espressif/raylib:
+    version: "*"
+    override_path: "../../.."
+  esp_lcd_touch: "^1.2"
+  esp_lcd_touch_tt21100: "^1.2"

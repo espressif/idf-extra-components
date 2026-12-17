@@ -16,45 +16,13 @@
  * scope. The #define wrappers below (rlglClose, rlViewport, rlScissor) then
  * rewrite every later call site in rcore.c. See CMakeLists.txt.
  *
- * Lifecycle. add_display() is process-lifetime (CloseWindow does not undo it).
- * Indentation is the call stack; a later sibling runs only after the previous
- * sibling returns. Arrows are the present_task rendezvous.
- *
- *   app: panel + flush_cb
- *   app: esp_raylib_add_display()          display, flush_ready
- *   app: InitWindow()
- *     rcore: screen = (w, h)
- *     InitPlatform()
- *       currentFbo / display / basePath / clock
- *       present_start()
- *         color_free, present_q, gone
- *         esp_raylib_seed()                accept_ready = true
- *         bands (chunk_rows > 0)
- *         xTaskCreate(present_task)  ---->  recv present_q
- *     rcore: render = screen (if still 0)
- *     rcore: rlglInit()                    color buffers
- *
- *   app: CloseWindow()                     [render task]
- *     rcore: UnloadFontDefault()
- *     rcore: rlglClose()                   [#define below reorders this]
- *       present_quiesce()                  DMA must finish before swClose
- *         drain present_q                  drop frames never started
- *         send quit  ------------------>  present_task
- *         wait gone                       recv quit
- *           (blocked)                       wait last DMA
- *           (blocked)                       accept_ready = false
- *         <----------------------------   give gone, vTaskDelete
- *       swClose()                          color buffers (now idle)
- *     ClosePlatform()
- *       present_teardown()                 queues, semaphores, bands
- *     rcore: ready = false
- *
- * Frame hand-off: EndDrawing() -> SwapScreenBuffer() queues the finished
- * color, waits color_free, then swSwapColorBuffers(). present_task owns
- * DMA; esp_raylib_flush_ready() (ISR-safe) reports each transfer. InitWindow
- * seeds one credit; issue_flush starts the next before waiting the previous,
- * so up to two transfers are in flight.
+ * The runtime call flow (registration, InitWindow/CloseWindow lifecycle,
+ * frame hand-off, and per-frame touch input/gesture synthesis) is documented
+ * once in the programming guide:
+ *   docs/src/display.md      display lifecycle and DMA hand-off
+ *   docs/src/touch-input.md  PollInputEvents and input flow
  */
+#include <stdint.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -65,6 +33,9 @@
 #include "esp_timer.h"
 #include "esp_raylib.h"
 #include "esp_raylib_private.h"
+
+_Static_assert(ESP_RAYLIB_MAX_TOUCH_POINTS <= MAX_TOUCH_POINTS,
+               "ESP_RAYLIB_MAX_TOUCH_POINTS exceeds MAX_TOUCH_POINTS");
 
 #define FRAME_BPP         SW_FRAMEBUFFER_COLOR_SIZE
 #define FRAME_IS_RGB565   (SW_FRAMEBUFFER_COLOR_FORMAT == SW_PIXELFORMAT_COLOR_R5G6B5)
@@ -103,6 +74,13 @@ typedef struct {
     uint8_t *bands[2];
     uint16_t band_rows;
     uint8_t band_cur;
+
+    /* Previous frame's touch ids and the active primary finger, used for
+     * jitter-free mouse bridging and gesture edge synthesis. */
+    int prev_point_count;
+    int prev_point_id[MAX_TOUCH_POINTS];
+    int primary_touch_id;
+    bool primary_touch_active;
 } platform_t;
 
 static platform_t platform;
@@ -113,6 +91,11 @@ static void present_task(void *arg);
  * (present_quiesce), except on present_start() failure where it never ran. */
 static void present_teardown(void)
 {
+    esp_raylib_display_t *d = esp_raylib_current();
+    if (d != NULL) {
+        d->accept_ready = false;
+    }
+
     if (platform.color_free != NULL) {
         vSemaphoreDelete(platform.color_free);
         platform.color_free = NULL;
@@ -131,6 +114,7 @@ static void present_teardown(void)
     platform.bands[1] = NULL;
 
     platform.present_task = NULL;
+    platform.band_rows = 0;
     platform.band_cur = 0;
     platform.full_started = false;
 }
@@ -148,10 +132,6 @@ static bool present_start(void)
     }
 
     esp_raylib_display_t *d = esp_raylib_current();
-
-    /* Drop stale completions from a previous window, then one seed so the
-     * wait after the first flush_cb returns immediately. */
-    esp_raylib_seed(d);
     platform.band_cur = 0;
     platform.full_started = false;
 
@@ -173,6 +153,11 @@ static bool present_start(void)
         }
     }
 
+    /* Drop stale completions from a previous window, then one seed so the
+     * wait after the first flush_cb returns immediately. Do this once all
+     * allocations have succeeded so a failure cannot leave accept_ready set. */
+    esp_raylib_seed(d);
+
     /* Slightly above the renderer helps keep the panel fed. A renderer that
      * already sits at the top priority keeps the present task beside it
      * rather than below it. */
@@ -193,13 +178,14 @@ fail:
 }
 
 /* Start this transfer, then wait for the previous one (or the InitWindow
- * seed). This flush stays in DMA while the caller writes the next buffer.
+ * seed). This flush stays in flight while the caller writes the next buffer.
  *
- * Ordering matters: esp_lcd must be allowed to queue the next draw_bitmap
- * while the previous DMA is still running (trans_queue_depth >= 2), and
- * flush_ready reports completions in the order transfers were started (see
- * esp_raylib.h). With that pairing the wait below consumes the completion
- * of the transfer issued one call earlier, never the one just started. */
+ * Ordering matters: flush_ready reports completions in the order transfers
+ * were started (see esp_raylib.h), so the wait below consumes the completion
+ * of the transfer issued one call earlier, never the one just started.
+ * Drivers that serialize internally (e.g. esp_lcd SPI) complete the previous
+ * transfer inside flush_cb before queueing this one; their completion is
+ * already available when the wait below runs. */
 static void issue_flush(esp_raylib_display_t *d, const void *pixels,
                         uint16_t y, uint16_t rows, uint16_t width)
 {
@@ -207,7 +193,7 @@ static void issue_flush(esp_raylib_display_t *d, const void *pixels,
     esp_raylib_wait(d);
 }
 
-static void recycle_colour(void)
+static void recycle_color(void)
 {
     xSemaphoreGive(platform.color_free);
 }
@@ -282,7 +268,7 @@ static void present_task(void *arg)
              * completed, so that previous color buffer is the one to free. */
             issue_flush(d, req.pixels, 0, req.height, req.width);
             if (platform.full_started) {
-                recycle_colour();
+                recycle_color();
             }
             platform.full_started = true;
         } else {
@@ -293,7 +279,7 @@ static void present_task(void *arg)
                 const uint8_t *src = (const uint8_t *)req.pixels + (size_t)y * row_bytes;
                 send_band(d, src, y, rows, req.width);
             }
-            recycle_colour();
+            recycle_color();
         }
     }
 
@@ -344,6 +330,8 @@ void SwapScreenBuffer(void)
             vTaskDelay(1);
         }
     } else {
+        /* Already over target (or no target): still yield one tick so a
+         * CPU-bound render loop cannot starve this core's idle task. */
         vTaskDelay(1);
     }
 }
@@ -512,9 +500,175 @@ const char *GetKeyName(int key)
     return "";
 }
 
-/* No input device of our own. Snapshot previous* so Pressed/Released/Delta
- * work when the app writes CORE.Input.current*; leave current* alone (held
- * state). Wheel is a per-frame delta, so it is copied then cleared. */
+#if SUPPORT_GESTURES_SYSTEM
+/* raylib's gesture engine handles one- and two-finger gestures only; extra
+ * points are ignored for gesture synthesis. */
+#define GESTURE_POINT_LIMIT 2
+
+/* rgestures exposes neither a reset nor a getter for enabledFlags. Keep
+ * direct GESTURES access in these two helpers so a layout change in the
+ * upstream header is easy to find. */
+static void gesture_reset(void)
+{
+    const unsigned int flags = GESTURES.enabledFlags;
+    memset(&GESTURES, 0, sizeof(GESTURES));
+    GESTURES.Touch.firstId = -1;
+    GESTURES.enabledFlags = flags;
+}
+
+/* A synthetic one-finger DOWN after a multi-touch release is not a tap.
+ * UpdateGestures() promotes that TAP/DOUBLETAP to HOLD with a fresh hold
+ * timestamp; tapCounter has to be cleared separately because rgestures has
+ * no public reset for it. */
+static void gesture_force_hold(void)
+{
+    UpdateGestures();
+    GESTURES.Touch.tapCounter = 0;
+}
+
+/* raylib's gesture engine is event-driven: ProcessGestureEvent() consumes
+ * DOWN/UP/MOVE edges with coordinates normalized to [0,1], while the port is
+ * a per-frame state snapshot. Diff previous/current by track id to synthesize
+ * those edges. */
+static void fill_gesture_event(GestureEvent *ev, bool use_current, int width, int height)
+{
+    ev->pointCount = 0;
+    const int total = use_current ? CORE.Input.Touch.pointCount : platform.prev_point_count;
+    const int n = (total < GESTURE_POINT_LIMIT) ? total : GESTURE_POINT_LIMIT;
+    for (int i = 0; i < n; i++) {
+        const Vector2 pos = use_current ? CORE.Input.Touch.position[i]
+                            : CORE.Input.Touch.previousPosition[i];
+        const int id = use_current ? CORE.Input.Touch.pointId[i]
+                       : platform.prev_point_id[i];
+        const int slot = ev->pointCount++;
+        ev->pointId[slot] = id;
+        ev->position[slot] = (Vector2) {
+            (width > 0) ? (pos.x / (float)width) : 0.0f,
+            (height > 0) ? (pos.y / (float)height) : 0.0f,
+        };
+    }
+}
+
+static void emit_gesture(bool use_current, int action, int width, int height)
+{
+    GestureEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    fill_gesture_event(&ev, use_current, width, height);
+    ev.touchAction = action;
+    ProcessGestureEvent(ev);
+}
+
+static void synthesize_gestures(int width, int height)
+{
+    const int prev_total = platform.prev_point_count;
+    const int curr_total = CORE.Input.Touch.pointCount;
+    const int prev_n = (prev_total < GESTURE_POINT_LIMIT) ? prev_total : GESTURE_POINT_LIMIT;
+    const int curr_n = (curr_total < GESTURE_POINT_LIMIT) ? curr_total : GESTURE_POINT_LIMIT;
+    bool prev_matched[GESTURE_POINT_LIMIT] = { 0 };
+    bool curr_matched[GESTURE_POINT_LIMIT] = { 0 };
+    int prev_slot[GESTURE_POINT_LIMIT];
+    for (int i = 0; i < GESTURE_POINT_LIMIT; i++) {
+        prev_slot[i] = -1;
+    }
+
+    /* ProcessGestureEvent() ignores pointId and keys off position[0]/[1],
+     * so callers must keep a finger in the same slot (see
+     * stabilize_point_order()). Active track ids are unique, so matching a
+     * finger across frames is unambiguous. */
+    for (int i = 0; i < curr_n; i++) {
+        for (int j = 0; j < prev_n; j++) {
+            if (!prev_matched[j] && (platform.prev_point_id[j] == CORE.Input.Touch.pointId[i])) {
+                prev_matched[j] = true;
+                curr_matched[i] = true;
+                prev_slot[i] = j;
+                break;
+            }
+        }
+    }
+
+    bool removed = false;
+    bool added = false;
+    bool moved = false;
+    for (int j = 0; j < prev_n; j++) {
+        if (!prev_matched[j]) {
+            removed = true;
+        }
+    }
+    for (int i = 0; i < curr_n; i++) {
+        if (!curr_matched[i]) {
+            added = true;
+            continue;
+        }
+        const Vector2 p = CORE.Input.Touch.position[i];
+        const Vector2 q = CORE.Input.Touch.previousPosition[prev_slot[i]];
+        if ((p.x != q.x) || (p.y != q.y)) {
+            moved = true;
+        }
+    }
+
+    if (removed) {
+        /* UP carries the previous set, so a 2-finger release takes the pinch
+         * path (pointCount == 2) instead of a one-finger swipe. */
+        emit_gesture(false, TOUCH_ACTION_UP, width, height);
+    }
+    if ((curr_n > 0) && (added || removed)) {
+        emit_gesture(true, TOUCH_ACTION_DOWN, width, height);
+        if (removed && !added && (prev_n >= 2) && (curr_n == 1)) {
+            /* Dropping from multi-touch back to one remaining finger is not
+             * a new tap: anchor the remaining finger as HOLD instead. */
+            gesture_force_hold();
+        }
+        return;
+    }
+    /* A stationary one-finger MOVE would promote HOLD to DRAG after
+     * DRAG_TIMEOUT even though the finger did not move. Two-finger pinch
+     * state latches until UP; consumers should follow GetGesturePinchVector()
+     * rather than expecting PINCH to clear while the fingers rest. */
+    if ((curr_n == 0) || !moved) {
+        return;
+    }
+    emit_gesture(true, TOUCH_ACTION_MOVE, width, height);
+}
+#endif /* SUPPORT_GESTURES_SYSTEM */
+
+/* Keep fingers that are still down in their previous relative order, and
+ * append fingers that just appeared. raylib's gesture engine reads
+ * position[0] and position[1] and ignores pointId, so a driver that swaps
+ * slots would otherwise look like both fingers teleported. */
+static void stabilize_point_order(esp_raylib_touch_frame_t *frame)
+{
+    if ((frame->count <= 1) || (platform.prev_point_count <= 0)) {
+        return;
+    }
+
+    esp_raylib_touch_point_t src[ESP_RAYLIB_MAX_TOUCH_POINTS];
+    const int n = frame->count;
+    memcpy(src, frame->points, (size_t)n * sizeof(src[0]));
+
+    bool used[ESP_RAYLIB_MAX_TOUCH_POINTS] = { 0 };
+    int out = 0;
+    for (int j = 0; j < platform.prev_point_count; j++) {
+        const int id = platform.prev_point_id[j];
+        for (int i = 0; i < n; i++) {
+            if (!used[i] && (src[i].id == id)) {
+                frame->points[out++] = src[i];
+                used[i] = true;
+                break;
+            }
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        if (!used[i]) {
+            frame->points[out++] = src[i];
+        }
+    }
+}
+
+/* Feed one frame of touch input into raylib's CORE. As in the desktop ports
+ * we first copy current* into previous*, then overwrite current* with the
+ * freshly polled state. poll_cb runs here, on the rendering task. With no
+ * device registered the touch points and the left button are released, so
+ * deleting the touch input cannot leave a button stuck down. */
 void PollInputEvents(void)
 {
     CORE.Input.Keyboard.keyPressedQueueCount = 0;
@@ -541,6 +695,77 @@ void PollInputEvents(void)
 
     memcpy(CORE.Input.Gamepad.previousButtonState, CORE.Input.Gamepad.currentButtonState,
            sizeof(CORE.Input.Gamepad.previousButtonState));
+
+#if SUPPORT_GESTURES_SYSTEM
+    /* Per-frame gesture update: advances HOLD timing and resets one-shots. */
+    UpdateGestures();
+#endif
+
+    esp_raylib_touch_frame_t frame = { 0 };
+    if (esp_raylib_touch_input_present()) {
+        esp_raylib_touch_input_poll(&frame, CORE.Window.screen.width, CORE.Window.screen.height);
+        stabilize_point_order(&frame);
+    }
+
+    CORE.Input.Touch.pointCount = frame.count;
+    for (int i = 0; i < MAX_TOUCH_POINTS; i++) {
+        /* IsMouseButton*(button) indexes this array by mouse button.
+         * Only slot 0 (left) means "a finger is down". Slot 1 would
+         * otherwise be reported as MOUSE_BUTTON_RIGHT for a second finger,
+         * and IsMouseButtonUp() would be true at the same time because the
+         * real mouse button is up. Extra fingers stay on the touch API. */
+        CORE.Input.Touch.currentTouchState[i] = 0;
+        if (i < frame.count) {
+            CORE.Input.Touch.position[i] = (Vector2) {
+                (float)frame.points[i].x, (float)frame.points[i].y
+            };
+            CORE.Input.Touch.pointId[i] = frame.points[i].id;
+        } else {
+            CORE.Input.Touch.pointId[i] = -1;
+        }
+    }
+    if (frame.count > 0) {
+        CORE.Input.Touch.currentTouchState[MOUSE_BUTTON_LEFT] = 1;
+    }
+
+#if SUPPORT_GESTURES_SYSTEM
+    synthesize_gestures(CORE.Window.screen.width, CORE.Window.screen.height);
+#endif
+
+    platform.prev_point_count = frame.count;
+    for (int i = 0; i < MAX_TOUCH_POINTS; i++) {
+        platform.prev_point_id[i] = CORE.Input.Touch.pointId[i];
+    }
+
+    /* Bridge to the mouse API. Track the primary finger by id so lifting it
+     * while a second finger stays down hands off without a delta spike. Keep
+     * the last position on full release. */
+    CORE.Input.Mouse.currentButtonState[MOUSE_BUTTON_LEFT] = (frame.count > 0) ? 1 : 0;
+    if (frame.count == 0) {
+        platform.primary_touch_active = false;
+    } else if (!platform.primary_touch_active) {
+        platform.primary_touch_active = true;
+        platform.primary_touch_id = frame.points[0].id;
+        CORE.Input.Mouse.currentPosition = CORE.Input.Touch.position[0];
+        CORE.Input.Mouse.previousPosition = CORE.Input.Mouse.currentPosition;
+    } else {
+        int primary_idx = -1;
+        for (int i = 0; i < frame.count; i++) {
+            if (frame.points[i].id == platform.primary_touch_id) {
+                primary_idx = i;
+                break;
+            }
+        }
+        if (primary_idx >= 0) {
+            CORE.Input.Mouse.currentPosition = CORE.Input.Touch.position[primary_idx];
+        } else {
+            /* Primary finger lifted while another remains: adopt point 0 and
+             * re-anchor previousPosition to avoid a phantom jump. */
+            platform.primary_touch_id = frame.points[0].id;
+            CORE.Input.Mouse.currentPosition = CORE.Input.Touch.position[0];
+            CORE.Input.Mouse.previousPosition = CORE.Input.Mouse.currentPosition;
+        }
+    }
 }
 
 double GetTime(void)
@@ -564,6 +789,16 @@ int InitPlatform(void)
         ESP_LOGE(TAG, "this component only supports the software renderer");
         return -1;
     }
+    if (platform.present_task != NULL) {
+        ESP_LOGE(TAG, "window already open; call CloseWindow() before InitWindow()");
+        return -1;
+    }
+    if ((CORE.Window.screen.width <= 0) || (CORE.Window.screen.height <= 0) ||
+            (CORE.Window.screen.width > UINT16_MAX) || (CORE.Window.screen.height > UINT16_MAX)) {
+        ESP_LOGE(TAG, "invalid window dimensions %dx%d",
+                 CORE.Window.screen.width, CORE.Window.screen.height);
+        return -1;
+    }
     esp_raylib_display_t *d = esp_raylib_current();
     if (d == NULL) {
         ESP_LOGE(TAG, "call esp_raylib_add_display() before InitWindow()");
@@ -579,6 +814,14 @@ int InitPlatform(void)
     /* Upstream anchors its frame clock through InitTimer(), which nothing
      * calls here. GetTime() is our own esp_timer-based clock. */
     d->start_us = esp_timer_get_time();
+    platform.prev_point_count = 0;
+    platform.primary_touch_active = false;
+    for (int i = 0; i < MAX_TOUCH_POINTS; i++) {
+        platform.prev_point_id[i] = -1;
+    }
+#if SUPPORT_GESTURES_SYSTEM
+    gesture_reset();
+#endif
     CORE.Time.previous = GetTime();
 
     if (d->swap_bytes && (d->chunk_rows == 0)) {
@@ -606,8 +849,9 @@ int InitPlatform(void)
     return 0;
 }
 
-/* Stop present_task and wait until its last DMA is done. See file-header
- * CloseWindow diagram: this runs inside the rlglClose wrap, before swClose. */
+/* Stop present_task and wait until its last DMA is done. The call order in
+ * CloseWindow is documented in docs/src/display.md; this runs inside the
+ * rlglClose wrap, before swClose. */
 static void present_quiesce(void)
 {
     if (platform.present_task == NULL) {
@@ -630,6 +874,8 @@ void ClosePlatform(void)
 {
     /* Task already gone (present_quiesce). Only the objects it used remain. */
     present_teardown();
+    CORE.Window.render.width = 0;
+    CORE.Window.render.height = 0;
 }
 
 /* Wrappers. rcore.c includes this file before CloseWindow, BeginTextureMode,
@@ -638,7 +884,7 @@ void ClosePlatform(void)
 
 /* CloseWindow() would otherwise free color buffers (swClose) while DMA still
  * reads them. The wrap is present_quiesce then the real rlglClose; a macro is
- * not re-expanded while expanding. See file-header CloseWindow diagram. */
+ * not re-expanded while expanding. See docs/src/display.md (Window lifecycle). */
 #define rlglClose() (present_quiesce(), rlglClose())
 
 /* Panel mirror is a scanout transform of the default color buffer.
@@ -656,14 +902,14 @@ static bool panel_mirror_applies(void)
 static void esp_rlViewport(int x, int y, int width, int height)
 {
     rlViewport(x, y, width, height);
-    if (!panel_mirror_applies()) {
+    if ((width < 0) || (height < 0) || !panel_mirror_applies()) {
         return;
     }
     const unsigned mirror = (unsigned)esp_raylib_current()->mirror;
-    if (mirror & ESP_RAYLIB_MIRROR_X) {
+    if (mirror & ESP_RAYLIB_DISPLAY_MIRROR_X) {
         RLSW.vpHalf[0] = -RLSW.vpHalf[0];
     }
-    if (mirror & ESP_RAYLIB_MIRROR_Y) {
+    if (mirror & ESP_RAYLIB_DISPLAY_MIRROR_Y) {
         RLSW.vpHalf[1] = -RLSW.vpHalf[1];
     }
 }
@@ -675,17 +921,17 @@ static void esp_rlViewport(int x, int y, int width, int height)
 static void esp_rlScissor(int x, int y, int width, int height)
 {
     rlScissor(x, y, width, height);
-    if (!panel_mirror_applies()) {
+    if ((width < 0) || (height < 0) || !panel_mirror_applies()) {
         return;
     }
     const unsigned mirror = (unsigned)esp_raylib_current()->mirror;
-    if (mirror & ESP_RAYLIB_MIRROR_Y) {
+    if (mirror & ESP_RAYLIB_DISPLAY_MIRROR_Y) {
         const int lo = RLSW.scMin[1];
         const int hi = RLSW.scMax[1];
         RLSW.scMin[1] = RLSW.vpSize[1] - hi;
         RLSW.scMax[1] = RLSW.vpSize[1] - lo;
     }
-    if (mirror & ESP_RAYLIB_MIRROR_X) {
+    if (mirror & ESP_RAYLIB_DISPLAY_MIRROR_X) {
         const int lo = RLSW.scMin[0];
         const int hi = RLSW.scMax[0];
         RLSW.scMin[0] = RLSW.vpSize[0] - hi;

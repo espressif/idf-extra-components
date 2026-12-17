@@ -7,8 +7,11 @@
 # Programming Guide
 
 - [Getting Started](getting-started.md)
-- [Display Configuration](display.md)
+- [Display](display.md)
+- [Touch Input](touch-input.md)
+- [Gestures](gestures.md)
 - [Configuration Options](configuration.md)
+- [Performance & Troubleshooting](performance-and-troubleshooting.md)
 
 ---
 

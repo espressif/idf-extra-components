@@ -60,6 +60,15 @@ menu "Raylib"
             back to plain C inside esp-dsp: correct, but no faster than the
             scalar code, so disabling it there saves the dependency.
 
+    config RAYLIB_ENABLE_GESTURES
+        bool "Enable gesture detection (tap, hold, drag, swipe, pinch)"
+        default n
+        help
+            Compile in raylib's gesture system (rgestures). The port feeds it
+            touch edges derived from each frame's input snapshot. At runtime use
+            SetGesturesEnabled() and IsGestureDetected()/GetGestureDetected() to
+            select and read gestures.
+
     menu "Resource loaders"
 
         config RAYLIB_FILEFORMAT_QOI
