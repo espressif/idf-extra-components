@@ -18,14 +18,22 @@
 #include "ecat_coe_example_app.h"
 #include "ecat_coe_example_console.h"
 
-/* Console is an NRT client of the PDO bridge.
+/* Console command layer.
    Notes:
-   - PDO commands use the bridge APIs.
-   - SDO commands access SOEM mailbox APIs directly. */
+   - CoE SDO commands are available in both device control modes.
+   - Interactive mode provides PDO commands through the RT/NRT PDO bridge. */
 
 static ecx_contextt *s_ecat_ctx;
 static esp_console_repl_t *s_repl;
 
+static struct {
+    struct arg_int *slave;
+    struct arg_int *index;
+    struct arg_int *subindex;
+    struct arg_int *size;
+    struct arg_end *end;
+} s_sdo_read_args;
+#ifdef CONFIG_EXAMPLE_DEVICE_CONTROL_MODE_INTERACTIVE
 static struct {
     struct arg_int *slave;
     struct arg_str *data;
@@ -35,13 +43,7 @@ static struct {
     struct arg_int *slave;
     struct arg_end *end;
 } s_pdo_in_args;
-static struct {
-    struct arg_int *slave;
-    struct arg_int *index;
-    struct arg_int *subindex;
-    struct arg_int *size;
-    struct arg_end *end;
-} s_sdo_read_args;
+#endif
 
 static int cmd_sdo_read(int argc, char **argv)
 {
@@ -126,6 +128,7 @@ static int cmd_sdo_read(int argc, char **argv)
     return 0;
 }
 
+#ifdef CONFIG_EXAMPLE_DEVICE_CONTROL_MODE_INTERACTIVE
 /* Helper. Parse a hexadecimal string into a newly allocated byte array.
    Notes:
    - Input must be non-empty, start with 0x or 0X, and contain an even number of hexadecimal digits.
@@ -272,6 +275,7 @@ static int cmd_pdo_in(int argc, char **argv)
     free(data);
     return 0;
 }
+#endif
 
 static esp_err_t register_commands(void)
 {
@@ -286,7 +290,11 @@ static esp_err_t register_commands(void)
     s_sdo_read_args.size =
         arg_int1(NULL, "size", "<bytes>", "Expected entry size in bytes");
     s_sdo_read_args.end = arg_end(4);
+    if (arg_nullcheck((void **)&s_sdo_read_args) != 0) {
+        return ESP_ERR_NO_MEM;
+    }
 
+#ifdef CONFIG_EXAMPLE_DEVICE_CONTROL_MODE_INTERACTIVE
     s_pdo_out_args.slave =
         arg_int1(NULL, "slave", "<index>", "EtherCAT slave index");
     s_pdo_out_args.data =
@@ -298,11 +306,11 @@ static esp_err_t register_commands(void)
         arg_int1(NULL, "slave", "<index>", "EtherCAT slave index");
     s_pdo_in_args.end = arg_end(1);
 
-    if ((arg_nullcheck((void **)&s_sdo_read_args) != 0) ||
-            (arg_nullcheck((void **)&s_pdo_in_args) != 0) ||
-            (arg_nullcheck((void **)&s_pdo_out_args) != 0)) {
+    if ((arg_nullcheck((void **)&s_pdo_out_args) != 0) ||
+            (arg_nullcheck((void **)&s_pdo_in_args) != 0)) {
         return ESP_ERR_NO_MEM;
     }
+#endif
 
     const esp_console_cmd_t cmds[] = {
         {
@@ -312,6 +320,7 @@ static esp_err_t register_commands(void)
             .func = cmd_sdo_read,
             .argtable = &s_sdo_read_args,
         },
+#ifdef CONFIG_EXAMPLE_DEVICE_CONTROL_MODE_INTERACTIVE
         {
             .command = "pdo-out",
             .help = "Submit raw PDO output data for a slave",
@@ -326,13 +335,10 @@ static esp_err_t register_commands(void)
             .func = cmd_pdo_in,
             .argtable = &s_pdo_in_args,
         },
+#endif
     };
 
-#ifdef CONFIG_EXAMPLE_ENABLE_DEVICE_MODE
-    size_t cmd_cnt = 1U;
-#else
     size_t cmd_cnt = sizeof(cmds) / sizeof(cmds[0]);
-#endif
     for (size_t i = 0; i < cmd_cnt; i++) {
         esp_err_t err = esp_console_cmd_register(&cmds[i]);
         if (err != ESP_OK) {

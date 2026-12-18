@@ -1,16 +1,24 @@
 menu "Example Configuration"
 
-    config EXAMPLE_ENABLE_DEVICE_MODE
-        bool "Enable fixed device application PDO handling"
-        default n
+    choice EXAMPLE_DEVICE_CONTROL_MODE
+        prompt "Device control mode"
+        default EXAMPLE_DEVICE_CONTROL_MODE_INTERACTIVE
         help
-            Enable the device-specific PDO input and output handlers implemented
-            in the application layer.
+            Select how the example handles field-device PDO process data.
 
-            This mode is selected at build time and cannot be changed at runtime.
-            When enabled, the device application exclusively owns PDO handling,
-            so Console PDO commands are unavailable. CoE SDO commands remain
-            available.
+        config EXAMPLE_DEVICE_CONTROL_MODE_BUILT_IN
+            bool "Built-in control"
+            help
+                Execute product-specific control logic directly in the PDO RT
+                task. This example demonstrates EV1616DP control.
+
+        config EXAMPLE_DEVICE_CONTROL_MODE_INTERACTIVE
+            bool "Interactive control through the PDO bridge"
+            help
+                Allow NRT clients such as the Console CLI to exchange PDO input
+                snapshots and output requests with the PDO RT task.
+
+    endchoice
 
     config EXAMPLE_PDO_CYCLE_PERIOD_US
         int "PDO cycle period (us)"

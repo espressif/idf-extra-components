@@ -10,6 +10,7 @@
 
 #include "esp_err.h"
 #include "esp_soem.h"
+#include "sdkconfig.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,16 +21,18 @@ esp_err_t example_app_init(ecx_contextt *ctx);
 
 /* Handle PDO inputs from the RT task.
    Notes:
-   - When Device mode is enabled, this is the user application input call point.
-   - Otherwise, it publishes PDO input snapshots for NRT clients such as Console. */
+   - In built-in mode, this is the user application input call point.
+   - In interactive mode, it publishes PDO input snapshots for NRT clients such as Console. */
 void example_app_handle_inputs(uint32_t cycle);
 
 /* Handle PDO outputs from the RT task.
     Notes:
-    - When Device mode is enabled, this is the user application output call point.
-    - Otherwise, it applies at most one pending NRT output request. */
+    - In built-in mode, this is the user application output call point.
+    - In interactive mode, it applies at most one pending NRT output request. */
 void example_app_handle_outputs(uint32_t cycle);
 
+/* PDO Bridge API declarations */
+#ifdef CONFIG_EXAMPLE_DEVICE_CONTROL_MODE_INTERACTIVE
 /* Publish all supported PDO input snapshots from the RT task.
    Notes:
    - This function is non-blocking.
@@ -56,6 +59,7 @@ esp_err_t example_app_submit_pdo_output_request(uint16_t slave_idx, const uint8_
    - This function is non-blocking.
    - Call it before the next process-data transmission. */
 void example_app_apply_pdo_output_request(void);
+#endif
 
 #ifdef __cplusplus
 }
