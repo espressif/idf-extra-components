@@ -1,0 +1,5 @@
+description: EtherCAT CoE and cyclic IO example
+dependencies:
+  espressif/soem:
+    version: "*"
+    override_path: "../../../"
