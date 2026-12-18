@@ -1,2 +1,8 @@
 dependencies:
   espressif/esp_linenoise: "*"
+  espressif/spiffs:
+    version: "*"
+    override_path: "../../../../spiffs"
+    rules:
+      - if: "idf_version >= 6.2"
+      - if: "target != linux"
