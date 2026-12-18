@@ -39,8 +39,7 @@ set(CMAKE_BUILD_TYPE Debug)
 # This target has no window system
 set(USE_EXTERNAL_GLFW OFF)
 
-# Upstream's install() rules would write into the IDF prefix, and
-# install(EXPORT) validates a link interface that cannot resolve here,
+# Upstream's install() rules would write into the IDF prefix,
 # so they are suppressed for the duration of the subdirectory.
 set(_raylib_skip_install "${CMAKE_SKIP_INSTALL_RULES}")
 set(CMAKE_SKIP_INSTALL_RULES ON)
