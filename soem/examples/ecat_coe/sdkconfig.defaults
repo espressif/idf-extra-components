@@ -1,3 +1,6 @@
+# Use the ESP32-P4 internal EMAC as the EtherCAT master interface.
 CONFIG_ETH_ENABLED=y
 CONFIG_ETH_USE_ESP32_EMAC=y
+
+# Provide 1 ms scheduling granularity for the default PDO cycle and SOEM OSAL waits.
 CONFIG_FREERTOS_HZ=1000
