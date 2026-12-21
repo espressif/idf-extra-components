@@ -3,11 +3,13 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+#include <stdatomic.h>
 #include <stdbool.h>
-#include <string.h>
+#include "sdkconfig.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
+#include "freertos/event_groups.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_flash_spi_init.h"
@@ -34,7 +36,24 @@ extern esp_err_t __real_esp_flash_erase_chip(esp_flash_t *chip);
 extern esp_err_t __real_esp_flash_write_encrypted(esp_flash_t *chip, uint32_t address, const void *buffer, uint32_t length);
 extern esp_err_t __real_spi_flash_mmap(size_t src_addr, size_t size, spi_flash_mmap_memory_t memory,
                                        const void **out_ptr, spi_flash_mmap_handle_t *out_handle);
-extern esp_err_t __real_spi_flash_munmap(spi_flash_mmap_handle_t handle);
+extern esp_err_t __real_spi_flash_mmap_pages(const int *pages, size_t page_count, spi_flash_mmap_memory_t memory,
+                                             const void **out_ptr, spi_flash_mmap_handle_t *out_handle);
+extern void __real_spi_flash_munmap(spi_flash_mmap_handle_t handle);
+
+// SPI_FLASH_MMAP_DATA became a macro when blocking mmap was introduced.
+#if !CONFIG_IDF_TARGET_ESP32 && defined(SPI_FLASH_MMAP_DATA)
+#define TRACK_BLOCKING_MMAP 1
+#define MMAP_IDLE_BIT BIT(0)
+
+static portMUX_TYPE s_mmap_init_lock = portMUX_INITIALIZER_UNLOCKED;
+
+typedef struct flash_mmap_record {
+    spi_flash_mmap_handle_t handle;
+    struct flash_mmap_record *next;
+} flash_mmap_record_t;
+#else
+#define TRACK_BLOCKING_MMAP 0
+#endif
 
 // Operation type for flash requests
 typedef enum {
@@ -44,6 +63,7 @@ typedef enum {
     FLASH_OP_ERASE_REGION,
     FLASH_OP_ERASE_CHIP,
     FLASH_OP_MMAP,
+    FLASH_OP_MMAP_PAGES,
     FLASH_OP_MUNMAP,
 } flash_operation_t;
 
@@ -72,12 +92,15 @@ typedef struct {
             size_t size;
         } erase_region;                 // for FLASH_OP_ERASE_REGION
         struct {
-            size_t src_addr;
-            size_t size;
+            union {
+                size_t src_addr;
+                const int *pages;
+            };
+            size_t size;                // Byte length or page count
             spi_flash_mmap_memory_t memory;
             const void **out_ptr;
             spi_flash_mmap_handle_t *out_handle;
-        } mmap;                         // for FLASH_OP_MMAP
+        } mmap;                         // for FLASH_OP_MMAP and FLASH_OP_MMAP_PAGES
         struct {
             spi_flash_mmap_handle_t handle;
         } munmap;                       // for FLASH_OP_MUNMAP
@@ -91,7 +114,14 @@ typedef struct {
     SemaphoreHandle_t dispatch_mutex;   // serialize concurrent callers
     SemaphoreHandle_t request_sem;      // binary semaphore
     SemaphoreHandle_t result_sem;       // binary semaphore
+#if TRACK_BLOCKING_MMAP
+    EventGroupHandle_t mmap_event;
+    flash_mmap_record_t *blocking_mmaps;
+    uint32_t blocking_count;            // Pending and active blocking mappings
+    atomic_bool dispatcher_initialized;
+#else
     bool dispatcher_initialized;
+#endif
 } flash_dispatcher_context_t;
 
 // Configuration struct is declared in public header
@@ -102,6 +132,124 @@ static inline bool flash_dispatcher_should_bypass(void)
 {
     return flash_dispatcher_is_no_os() || esp_ptr_in_dram(esp_cpu_get_sp()) || xTaskGetSchedulerState() != taskSCHEDULER_RUNNING;
 }
+
+static inline esp_err_t flash_mmap_direct(const flash_operation_request_t *req)
+{
+    if (req->op == FLASH_OP_MMAP_PAGES) {
+        return __real_spi_flash_mmap_pages(req->args.mmap.pages, req->args.mmap.size, req->args.mmap.memory,
+                                           req->args.mmap.out_ptr, req->args.mmap.out_handle);
+    }
+    return __real_spi_flash_mmap(req->args.mmap.src_addr, req->args.mmap.size, req->args.mmap.memory,
+                                 req->args.mmap.out_ptr, req->args.mmap.out_handle);
+}
+
+#if TRACK_BLOCKING_MMAP
+static bool mmap_tracking_enabled(void)
+{
+    return !flash_dispatcher_is_no_os() && xTaskGetSchedulerState() != taskSCHEDULER_SUSPENDED;
+}
+
+static bool flash_operation_writes(flash_operation_t op)
+{
+    return op == FLASH_OP_WRITE || op == FLASH_OP_WRITE_ENCRYPTED ||
+           op == FLASH_OP_ERASE_REGION || op == FLASH_OP_ERASE_CHIP;
+}
+
+static void mmap_lock(void)
+{
+    // Protect early mappings until init hands tracking over to dispatch_mutex.
+    if (!s_flash_dispatcher_ctx.dispatcher_initialized) {
+        portENTER_CRITICAL(&s_mmap_init_lock);
+        if (!s_flash_dispatcher_ctx.dispatcher_initialized) {
+            return;
+        }
+        portEXIT_CRITICAL(&s_mmap_init_lock);
+    }
+    // The worker's caller already holds dispatch_mutex.
+    if (xTaskGetCurrentTaskHandle() != s_flash_dispatcher_ctx.task) {
+        xSemaphoreTake(s_flash_dispatcher_ctx.dispatch_mutex, portMAX_DELAY);
+    }
+}
+
+static void mmap_unlock(void)
+{
+    if (!s_flash_dispatcher_ctx.dispatcher_initialized) {
+        portEXIT_CRITICAL(&s_mmap_init_lock);
+    } else if (xTaskGetCurrentTaskHandle() != s_flash_dispatcher_ctx.task) {
+        xSemaphoreGive(s_flash_dispatcher_ctx.dispatch_mutex);
+    }
+}
+
+static void release_blocking_mmap_locked(void)
+{
+    if (--s_flash_dispatcher_ctx.blocking_count == 0 && s_flash_dispatcher_ctx.dispatcher_initialized) {
+        xEventGroupSetBits(s_flash_dispatcher_ctx.mmap_event, MMAP_IDLE_BIT);
+    }
+}
+
+static esp_err_t flash_dispatcher_mmap(const flash_operation_request_t *req)
+{
+    flash_dispatcher_context_t *ctx = &s_flash_dispatcher_ctx;
+    if (!(req->args.mmap.memory & SPI_FLASH_MMAP_FLAG_BLOCKS_WRITE) || !mmap_tracking_enabled()) {
+        return flash_mmap_direct(req);
+    }
+
+    flash_mmap_record_t *record = heap_caps_malloc(sizeof(*record), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    ESP_RETURN_ON_FALSE(record, ESP_ERR_NO_MEM, TAG, "allocate mmap record failed");
+
+    // Reserve before mapping so a dispatched write cannot overtake a DRAM caller.
+    mmap_lock();
+    if (ctx->blocking_count++ == 0 && ctx->dispatcher_initialized) {
+        xEventGroupClearBits(ctx->mmap_event, MMAP_IDLE_BIT);
+    }
+    mmap_unlock();
+
+    esp_err_t ret = flash_mmap_direct(req);
+    mmap_lock();
+    if (ret == ESP_OK && req->args.mmap.out_handle != NULL) {
+        record->handle = *req->args.mmap.out_handle;
+        record->next = ctx->blocking_mmaps;
+        ctx->blocking_mmaps = record;
+        mmap_unlock();
+    } else {
+        release_blocking_mmap_locked();
+        mmap_unlock();
+        heap_caps_free(record);
+    }
+    return ret;
+}
+
+static void flash_dispatcher_munmap(spi_flash_mmap_handle_t handle)
+{
+    if (!mmap_tracking_enabled()) {
+        __real_spi_flash_munmap(handle);
+        return;
+    }
+
+    // Detach before IDF can reuse the handle, but block writes until unmap returns.
+    mmap_lock();
+    flash_mmap_record_t **link = &s_flash_dispatcher_ctx.blocking_mmaps;
+    while (*link && (*link)->handle != handle) {
+        link = &(*link)->next;
+    }
+    flash_mmap_record_t *record = *link;
+    if (record) {
+        *link = record->next;
+    }
+    mmap_unlock();
+
+    __real_spi_flash_munmap(handle);
+    if (record) {
+        mmap_lock();
+        release_blocking_mmap_locked();
+        mmap_unlock();
+        heap_caps_free(record);
+    }
+}
+#else
+#define flash_dispatcher_mmap flash_mmap_direct
+#define flash_dispatcher_munmap __real_spi_flash_munmap
+#endif
 
 static void flash_dispatcher_task(void *arg)
 {
@@ -139,14 +287,12 @@ static void flash_dispatcher_task(void *arg)
             result = __real_esp_flash_erase_chip(req->chip);
             break;
         case FLASH_OP_MMAP:
-            result = __real_spi_flash_mmap(req->args.mmap.src_addr,
-                                           req->args.mmap.size,
-                                           req->args.mmap.memory,
-                                           req->args.mmap.out_ptr,
-                                           req->args.mmap.out_handle);
+        case FLASH_OP_MMAP_PAGES:
+            result = flash_dispatcher_mmap(req);
             break;
         case FLASH_OP_MUNMAP:
-            result = __real_spi_flash_munmap(req->args.munmap.handle);
+            flash_dispatcher_munmap(req->args.munmap.handle);
+            result = ESP_OK;
             break;
         default:
             ESP_EARLY_LOGE(TAG, "Unsupported flash operation type: %d", (int)req->op);
@@ -167,26 +313,21 @@ esp_err_t esp_flash_dispatcher_init(const esp_flash_dispatcher_config_t *cfg)
         return ESP_ERR_INVALID_STATE;
     }
 
+    esp_err_t ret = ESP_ERR_NO_MEM;
     s_flash_dispatcher_ctx.dispatch_mutex = xSemaphoreCreateMutexWithCaps(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    ESP_RETURN_ON_FALSE(s_flash_dispatcher_ctx.dispatch_mutex, ESP_ERR_NO_MEM, TAG, "create dispatch mutex failed");
+    ESP_GOTO_ON_FALSE(s_flash_dispatcher_ctx.dispatch_mutex, ESP_ERR_NO_MEM, err, TAG, "create dispatch mutex failed");
 
     s_flash_dispatcher_ctx.request_sem = xSemaphoreCreateBinaryWithCaps(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (s_flash_dispatcher_ctx.request_sem == NULL) {
-        vSemaphoreDeleteWithCaps(s_flash_dispatcher_ctx.dispatch_mutex);
-        s_flash_dispatcher_ctx.dispatch_mutex = NULL;
-        ESP_EARLY_LOGE(TAG, "create request semaphore failed");
-        return ESP_ERR_NO_MEM;
-    }
+    ESP_GOTO_ON_FALSE(s_flash_dispatcher_ctx.request_sem, ESP_ERR_NO_MEM, err, TAG, "create request semaphore failed");
 
     s_flash_dispatcher_ctx.result_sem = xSemaphoreCreateBinaryWithCaps(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (s_flash_dispatcher_ctx.result_sem == NULL) {
-        vSemaphoreDeleteWithCaps(s_flash_dispatcher_ctx.dispatch_mutex);
-        s_flash_dispatcher_ctx.dispatch_mutex = NULL;
-        vSemaphoreDeleteWithCaps(s_flash_dispatcher_ctx.request_sem);
-        s_flash_dispatcher_ctx.request_sem = NULL;
-        ESP_EARLY_LOGE(TAG, "create result semaphore failed");
-        return ESP_ERR_NO_MEM;
-    }
+    ESP_GOTO_ON_FALSE(s_flash_dispatcher_ctx.result_sem, ESP_ERR_NO_MEM, err, TAG, "create result semaphore failed");
+
+#if TRACK_BLOCKING_MMAP
+    s_flash_dispatcher_ctx.mmap_event = xEventGroupCreateWithCaps(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    ESP_GOTO_ON_FALSE(s_flash_dispatcher_ctx.mmap_event, ESP_ERR_NO_MEM, err, TAG, "create mmap event failed");
+    // Start clear: a pre-init mapping may still be active. Writers check blocking_count first.
+#endif
 
     BaseType_t rc = xTaskCreatePinnedToCoreWithCaps(flash_dispatcher_task,
                                                     "flash_dispatcher",
@@ -196,33 +337,52 @@ esp_err_t esp_flash_dispatcher_init(const esp_flash_dispatcher_config_t *cfg)
                                                     &s_flash_dispatcher_ctx.task,
                                                     cfg->task_core_id,
                                                     MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    ESP_GOTO_ON_FALSE(rc == pdPASS, ESP_ERR_INVALID_STATE, err, TAG, "create flash dispatcher task failed");
 
-    if (rc != pdPASS) {
+#if TRACK_BLOCKING_MMAP
+    portENTER_CRITICAL(&s_mmap_init_lock);
+    s_flash_dispatcher_ctx.dispatcher_initialized = true;
+    portEXIT_CRITICAL(&s_mmap_init_lock);
+#else
+    s_flash_dispatcher_ctx.dispatcher_initialized = true;
+#endif
+    return ESP_OK;
+
+err:
+    if (s_flash_dispatcher_ctx.dispatch_mutex != NULL) {
         vSemaphoreDeleteWithCaps(s_flash_dispatcher_ctx.dispatch_mutex);
         s_flash_dispatcher_ctx.dispatch_mutex = NULL;
+    }
+    if (s_flash_dispatcher_ctx.request_sem != NULL) {
         vSemaphoreDeleteWithCaps(s_flash_dispatcher_ctx.request_sem);
         s_flash_dispatcher_ctx.request_sem = NULL;
+    }
+    if (s_flash_dispatcher_ctx.result_sem != NULL) {
         vSemaphoreDeleteWithCaps(s_flash_dispatcher_ctx.result_sem);
         s_flash_dispatcher_ctx.result_sem = NULL;
-        ESP_EARLY_LOGE(TAG, "create flash dispatcher task failed");
-        return ESP_ERR_INVALID_STATE;
     }
-
-    s_flash_dispatcher_ctx.dispatcher_initialized = true;
-
-    return ESP_OK;
+#if TRACK_BLOCKING_MMAP
+    if (s_flash_dispatcher_ctx.mmap_event != NULL) {
+        vEventGroupDeleteWithCaps(s_flash_dispatcher_ctx.mmap_event);
+        s_flash_dispatcher_ctx.mmap_event = NULL;
+    }
+#endif
+    return ret;
 }
 
-/**
- * Send a flash operation request to the dispatcher queue and wait for the result.
- * The meaning and order of arg1/arg2/arg3 must match what the dispatcher task expects
- * for the given operation type. This helper centralizes the common send/wait logic.
- */
 static esp_err_t flash_dispatcher_execute(const flash_operation_request_t *request, const char *op_name)
 {
     ESP_RETURN_ON_FALSE(s_flash_dispatcher_ctx.dispatcher_initialized, ESP_ERR_INVALID_STATE, TAG, "flash dispatcher is not initialized");
 
     xSemaphoreTake(s_flash_dispatcher_ctx.dispatch_mutex, portMAX_DELAY);
+#if TRACK_BLOCKING_MMAP
+    // Leave the slot available for munmap while waiting for the last mapping.
+    while (flash_operation_writes(request->op) && s_flash_dispatcher_ctx.blocking_count) {
+        xSemaphoreGive(s_flash_dispatcher_ctx.dispatch_mutex);
+        xEventGroupWaitBits(s_flash_dispatcher_ctx.mmap_event, MMAP_IDLE_BIT, pdFALSE, pdTRUE, portMAX_DELAY);
+        xSemaphoreTake(s_flash_dispatcher_ctx.dispatch_mutex, portMAX_DELAY);
+    }
+#endif
 
     // Publish the request into the shared slot and wake the worker.
     s_flash_dispatcher_ctx.request = *request;
@@ -321,7 +481,8 @@ esp_err_t __wrap_esp_flash_erase_chip(esp_flash_t *chip)
 esp_err_t __wrap_spi_flash_mmap(size_t src_addr, size_t size, spi_flash_mmap_memory_t memory,
                                 const void **out_ptr, spi_flash_mmap_handle_t *out_handle)
 {
-    if (flash_dispatcher_should_bypass()) {
+    bool bypass = flash_dispatcher_should_bypass();
+    if (!TRACK_BLOCKING_MMAP && bypass) {
         return __real_spi_flash_mmap(src_addr, size, memory, out_ptr, out_handle);
     }
     flash_operation_request_t request = {
@@ -335,13 +496,35 @@ esp_err_t __wrap_spi_flash_mmap(size_t src_addr, size_t size, spi_flash_mmap_mem
             .out_handle = out_handle,
         },
     };
-    return flash_dispatcher_execute(&request, "spi_flash_mmap");
+    return bypass ? flash_dispatcher_mmap(&request) : flash_dispatcher_execute(&request, "spi_flash_mmap");
 }
 
-esp_err_t __wrap_spi_flash_munmap(spi_flash_mmap_handle_t handle)
+esp_err_t __wrap_spi_flash_mmap_pages(const int *pages, size_t page_count, spi_flash_mmap_memory_t memory,
+                                      const void **out_ptr, spi_flash_mmap_handle_t *out_handle)
+{
+    bool bypass = flash_dispatcher_should_bypass();
+    if (!TRACK_BLOCKING_MMAP && bypass) {
+        return __real_spi_flash_mmap_pages(pages, page_count, memory, out_ptr, out_handle);
+    }
+    flash_operation_request_t request = {
+        .chip = NULL,
+        .op = FLASH_OP_MMAP_PAGES,
+        .args.mmap = {
+            .pages = pages,
+            .size = page_count,
+            .memory = memory,
+            .out_ptr = out_ptr,
+            .out_handle = out_handle,
+        },
+    };
+    return bypass ? flash_dispatcher_mmap(&request) : flash_dispatcher_execute(&request, "spi_flash_mmap_pages");
+}
+
+void __wrap_spi_flash_munmap(spi_flash_mmap_handle_t handle)
 {
     if (flash_dispatcher_should_bypass()) {
-        return __real_spi_flash_munmap(handle);
+        flash_dispatcher_munmap(handle);
+        return;
     }
     flash_operation_request_t request = {
         .chip = NULL,
@@ -350,5 +533,5 @@ esp_err_t __wrap_spi_flash_munmap(spi_flash_mmap_handle_t handle)
             .handle = handle,
         },
     };
-    return flash_dispatcher_execute(&request, "spi_flash_munmap");
+    (void)flash_dispatcher_execute(&request, "spi_flash_munmap");
 }
