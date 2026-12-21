@@ -78,6 +78,7 @@ foreach(map_entry
         "PNG=png"
         "JPEG=jpg"
         "WEBP=webp"
+        "GIF=gif"
         "OTF=otf"
         "TTF=ttf")
     string(REPLACE "=" ";" map_entry "${map_entry}")
@@ -94,13 +95,6 @@ if(CONFIG_THORVG_LOG_ENABLED)
 else()
     set(THORVG_LOG "false")
 endif()
-
-# thorvg_capi.h uses `const Tvg_Paint` return types and `foo()` prototypes.
-# IDF compiles user C files with -Werror, so suppress those here.
-target_compile_options(${COMPONENT_LIB} INTERFACE
-    $<$<COMPILE_LANGUAGE:C>:-Wno-ignored-qualifiers>
-    $<$<COMPILE_LANGUAGE:C>:-Wno-strict-prototypes>
-)
 
 # ---------------------------------------------------------------------------
 # Harvest the flags a normal IDF C++ component would see, for Meson
@@ -136,6 +130,12 @@ list(FILTER compiler_args EXCLUDE REGEX "^-std=")
 # Meson warning_level=1 still adds -Wall. Keep this after the -W filter so
 # format warnings in upstream ThorVG stay suppressed.
 list(APPEND compiler_args "-Wno-format")
+
+# tvgCapi.cpp implements the (still supported) tvg_picture_load_raw() on top
+# of the C++ Picture::load() overload that v1.1.4 deprecated in favor of the
+# stride/ownership variant. That deprecated call is internal to upstream, so
+# silence it here like the format warnings above.
+list(APPEND compiler_args "-Wno-deprecated-declarations")
 
 # Meson applies cpp_args twice during its cross-compiler sanity check. GCC
 # cannot load a specs file twice because it redefines compiler driver specs.
@@ -173,11 +173,6 @@ set(THORVG_MESON_VOLATILE_ARGS
     "-Dcpp_args=${MESON_CXX_FLAGS}"
     "-Dcpp_link_args=${MESON_LINKER_FLAGS}")
 
-# Meson has no Xtensa cpu family. ThorVG uses this value only to enable x86/ARM
-# SIMD paths, neither of which applies to ESP targets, so "riscv32" safely
-# keeps SIMD disabled for both Xtensa and RISC-V ESP chips.
-set(cpu_family "riscv32")
-
 configure_file("${CMAKE_CURRENT_LIST_DIR}/cross_file.txt.in" "${THORVG_CROSS_CFG}")
 
 include(ExternalProject)
@@ -193,6 +188,7 @@ ExternalProject_Add(${THORVG_LIB}_target
         -Ddefault_library=static # build static library
         -Db_staticpic=false # no -fPIC
         -Doptimization=plain # Upstream default_options use -O3. Leave optimization to IDF's -O*.
+        -Dsimd=false # No SIMD on ESP targets; also skips upstream's AVX2/NEON compile probes.
         -Dprefix=${THORVG_INSTALL_DIR} # install prefix; fixed per build directory
         -Dlibdir=lib
         -Dthreads=true # IDF is a multi-threaded RTOS environment

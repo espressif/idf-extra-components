@@ -28,6 +28,10 @@ menu "ThorVG Support Options"
             bool "Enable webp loader support"
             default n
 
+        config THORVG_GIF_LOADER_SUPPORT
+            bool "Enable gif loader support"
+            default n
+
         config THORVG_OTF_LOADER_SUPPORT
             bool "Enable OpenType (otf) font loader support"
             default n
