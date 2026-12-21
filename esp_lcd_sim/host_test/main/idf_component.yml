@@ -1,0 +1,4 @@
+dependencies:
+  espressif/esp_lcd_sim:
+    version: "*"
+    override_path: "../.."
