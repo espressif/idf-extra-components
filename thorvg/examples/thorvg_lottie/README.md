@@ -15,7 +15,7 @@ Lottie JSON → LittleFS → ThorVG → ARGB8888 → RGB565 → LCD
 - An LCD supported by ESP-IDF's `esp_lcd` drivers, or a corresponding panel driver adapted in the example
 - The wiring and interface required by the selected panel driver
 
-The default source configuration uses an SH8601 panel in QSPI mode. The pin assignments, panel initialization commands, display dimensions, and SPI settings are defined near the beginning of [`main/thorvg_example_main.c`](main/thorvg_example_main.c).
+The default source configuration uses an SH8601 panel in QSPI mode. The pin assignments, panel initialization commands, and SPI settings are defined near the beginning of [`main/example_lcd.c`](main/example_lcd.c); the display dimensions are defined near the beginning of [`main/thorvg_example_main.c`](main/thorvg_example_main.c).
 
 ## Build and run
 
