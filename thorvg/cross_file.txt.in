@@ -16,7 +16,13 @@ strip = '${CMAKE_STRIP}'
 skip_sanity_check = ${THORVG_SKIP_MESON_SANITY_CHECK}
 
 [host_machine]
-system = 'esp-idf'
-cpu_family = '${cpu_family}'
+# Meson only accepts a fixed set of system names and warns about anything
+# else. 'linux' behaves identically in every ThorVG code path we build:
+# its meson files only branch on windows, android, emscripten and darwin.
+system = 'linux'
+# Meson has no Xtensa cpu family. "riscv32" is a safe stand-in for both
+# Xtensa and RISC-V ESP chips: no ThorVG code path keys off it except the
+# x86/ARM/wasm SIMD probes.
+cpu_family = 'riscv32'
 cpu = 'esp'
 endian = 'little'

@@ -17,7 +17,7 @@ Install `espressif/thorvg` from the [ESP Component Registry](https://components.
 
 Run `idf.py menuconfig` and open **Component config → ThorVG Support Options** to configure:
 
-- Loader support (Lottie, SVG, PNG, JPEG, WebP, and fonts)
+- Loader support (Lottie, SVG, PNG, JPEG, WebP, GIF, and fonts)
 - Log output
 
 ### Multithreading

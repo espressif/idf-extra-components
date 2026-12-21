@@ -7,7 +7,6 @@
  */
 
 #include <assert.h>
-#include <math.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -26,23 +25,47 @@
 
 static const char *TAG = "example";
 
+// Like ESP_ERROR_CHECK(), but keeps the Tvg_Result of the failing call
+// instead of collapsing every error into ESP_FAIL.
+#define EXAMPLE_TVG_CHECK(call) do { \
+        Tvg_Result tvg_res_ = (call); \
+        if (tvg_res_ != TVG_RESULT_SUCCESS) { \
+            ESP_LOGE(TAG, "%s failed: Tvg_Result=%d (%s:%d)", \
+                     #call, (int)tvg_res_, __FILE__, __LINE__); \
+            abort(); \
+        } \
+    } while (0)
+
 #define EXAMPLE_FS_MOUNT_POINT      "/storage"
 #define EXAMPLE_LOTTIE_FILENAME     EXAMPLE_FS_MOUNT_POINT "/emoji-animation.json"
 // Keep the canvas size consistent with the panel area being updated.
 #define EXAMPLE_LOTTIE_SIZE_HOR     368
 #define EXAMPLE_LOTTIE_SIZE_VER     448
 
+static inline uint16_t argb8888_to_rgb565_pixel(uint32_t argb)
+{
+    uint8_t r = (argb >> 16) & 0xFF;
+    uint8_t g = (argb >> 8) & 0xFF;
+    uint8_t b = argb & 0xFF;
+    uint16_t rgb565 = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+    return (rgb565 >> 8) | (rgb565 << 8);
+}
+
 // Convert ThorVG's ARGB8888 output to the panel's byte-swapped RGB565 format.
+// Two pixels per iteration: packing both results into one 32-bit store halves
+// the store traffic to PSRAM and the loop overhead. The output buffer is
+// heap-allocated, so it is at least 4-byte aligned.
 static void argb888_to_rgb565(const uint32_t *in, uint16_t *out, size_t num_pixels)
 {
-    for (size_t i = 0; i < num_pixels; ++i) {
-        uint32_t argb = in[i];
-        uint8_t r = (argb >> 16) & 0xFF;
-        uint8_t g = (argb >> 8) & 0xFF;
-        uint8_t b = argb & 0xFF;
-        uint16_t rgb565 = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
-        rgb565 = (rgb565 >> 8) | (rgb565 << 8);
-        out[i] = rgb565;
+    uint32_t *out32 = (uint32_t *)out;
+    const size_t pairs = num_pixels / 2;
+    for (size_t i = 0; i < pairs; ++i) {
+        uint32_t lo = argb8888_to_rgb565_pixel(in[2 * i]);
+        uint32_t hi = argb8888_to_rgb565_pixel(in[2 * i + 1]);
+        out32[i] = lo | (hi << 16);
+    }
+    if (num_pixels & 1) {
+        out[num_pixels - 1] = argb8888_to_rgb565_pixel(in[num_pixels - 1]);
     }
 }
 
@@ -59,12 +82,13 @@ static void render_lottie_frame(Tvg_Canvas canvas, Tvg_Animation animation,
     // Frame 0 is already selected after loading and is not an error.
     Tvg_Result frame_result = tvg_animation_set_frame(animation, frame);
     if (frame_result != TVG_RESULT_SUCCESS && frame_result != TVG_RESULT_INSUFFICIENT_CONDITION) {
-        ESP_ERROR_CHECK(ESP_FAIL);
+        ESP_LOGE(TAG, "tvg_animation_set_frame(%.0f) failed: Tvg_Result=%d", frame, (int)frame_result);
+        abort();
     }
-    ESP_ERROR_CHECK(tvg_canvas_update(canvas) == TVG_RESULT_SUCCESS ? ESP_OK : ESP_FAIL);
-    ESP_ERROR_CHECK(tvg_canvas_draw(canvas, false) == TVG_RESULT_SUCCESS ? ESP_OK : ESP_FAIL);
+    EXAMPLE_TVG_CHECK(tvg_canvas_update(canvas));
+    EXAMPLE_TVG_CHECK(tvg_canvas_draw(canvas, false));
     // The ARGB8888 buffer must not be read before rendering has completed.
-    ESP_ERROR_CHECK(tvg_canvas_sync(canvas) == TVG_RESULT_SUCCESS ? ESP_OK : ESP_FAIL);
+    EXAMPLE_TVG_CHECK(tvg_canvas_sync(canvas));
 
     // Wait before reusing the buffer submitted by the previous LCD transfer.
     xSemaphoreTake(ctx->lcd->flush_done_sem, portMAX_DELAY);
@@ -87,45 +111,79 @@ static void *lottie_render_thread(void *arg)
     ESP_ERROR_CHECK(esp_pthread_set_cfg(&worker_cfg));
 
     // One worker provides the best balance for the current animation and target.
-    ESP_ERROR_CHECK(tvg_engine_init(1) == TVG_RESULT_SUCCESS ? ESP_OK : ESP_FAIL);
+    EXAMPLE_TVG_CHECK(tvg_engine_init(1));
     Tvg_Canvas canvas = tvg_swcanvas_create(TVG_ENGINE_OPTION_DEFAULT);
     ESP_ERROR_CHECK(canvas ? ESP_OK : ESP_ERR_NO_MEM);
     // Stride is measured in pixels, not bytes.
-    ESP_ERROR_CHECK(tvg_swcanvas_set_target(canvas, ctx->canvas_buf_argb888,
-                                            EXAMPLE_LOTTIE_SIZE_HOR,
-                                            EXAMPLE_LOTTIE_SIZE_HOR,
-                                            EXAMPLE_LOTTIE_SIZE_VER,
-                                            TVG_COLORSPACE_ARGB8888) == TVG_RESULT_SUCCESS ? ESP_OK : ESP_FAIL);
+    EXAMPLE_TVG_CHECK(tvg_swcanvas_set_target(canvas, ctx->canvas_buf_argb888,
+                                              EXAMPLE_LOTTIE_SIZE_HOR,
+                                              EXAMPLE_LOTTIE_SIZE_HOR,
+                                              EXAMPLE_LOTTIE_SIZE_VER,
+                                              TVG_COLORSPACE_ARGB8888));
 
     Tvg_Animation animation = tvg_lottie_animation_new();
     ESP_ERROR_CHECK(animation ? ESP_OK : ESP_ERR_NO_MEM);
 
     Tvg_Paint picture = tvg_animation_get_picture(animation);
-    ESP_ERROR_CHECK(tvg_picture_load(picture, EXAMPLE_LOTTIE_FILENAME) == TVG_RESULT_SUCCESS ? ESP_OK : ESP_FAIL);
-    ESP_ERROR_CHECK(tvg_picture_set_size(picture, EXAMPLE_LOTTIE_SIZE_HOR,
-                                         EXAMPLE_LOTTIE_SIZE_VER) == TVG_RESULT_SUCCESS ? ESP_OK : ESP_FAIL);
-    ESP_ERROR_CHECK(tvg_canvas_add(canvas, picture) == TVG_RESULT_SUCCESS ? ESP_OK : ESP_FAIL);
+    EXAMPLE_TVG_CHECK(tvg_picture_load(picture, EXAMPLE_LOTTIE_FILENAME));
+    EXAMPLE_TVG_CHECK(tvg_picture_set_size(picture, EXAMPLE_LOTTIE_SIZE_HOR,
+                                           EXAMPLE_LOTTIE_SIZE_VER));
+    EXAMPLE_TVG_CHECK(tvg_canvas_add(canvas, picture));
 
     float total_frames = 0;
     float duration = 0;
-    ESP_ERROR_CHECK(tvg_animation_get_total_frame(animation, &total_frames) == TVG_RESULT_SUCCESS ? ESP_OK : ESP_FAIL);
-    ESP_ERROR_CHECK(tvg_animation_get_duration(animation, &duration) == TVG_RESULT_SUCCESS ? ESP_OK : ESP_FAIL);
+    EXAMPLE_TVG_CHECK(tvg_animation_get_total_frame(animation, &total_frames));
+    EXAMPLE_TVG_CHECK(tvg_animation_get_duration(animation, &duration));
     ESP_ERROR_CHECK(duration > 0 && total_frames > 0 ? ESP_OK : ESP_FAIL);
 
-    const int64_t start_time_us = esp_timer_get_time();
+    // Use elapsed time rather than render speed to keep playback rate stable.
+    const int64_t duration_us = (int64_t)(duration * 1000000.0f);
+    const float frame_period_us = duration * 1000000.0f / total_frames;
+    int64_t loop_start_us = esp_timer_get_time();
     int last_frame = -1;
+
+    // Playback statistics, logged once per second.
+    int stat_frames = 0;
+    int64_t stat_pipeline_us = 0;
+    int64_t stat_log_us = loop_start_us;
+
     while (1) {
-        // Use elapsed time rather than render speed to keep playback rate stable.
-        const float elapsed = (float)(esp_timer_get_time() - start_time_us) / 1000000.0f;
-        const float animation_time = fmodf(elapsed, duration);
-        const int frame = (int)floorf(animation_time * total_frames / duration);
-        if (frame == last_frame) {
-            vTaskDelay(1);
-            continue;
+        int64_t elapsed_us = esp_timer_get_time() - loop_start_us;
+        if (elapsed_us >= duration_us) {
+            // Restart the time base every loop so the float conversion below
+            // keeps sub-frame precision even after days of playback.
+            loop_start_us += duration_us * (elapsed_us / duration_us);
+            elapsed_us %= duration_us;
+        }
+        int frame = (int)((float)elapsed_us / frame_period_us);
+        if (frame >= (int)total_frames) {
+            frame = (int)total_frames - 1;   // guard against float rounding
+        }
+        if (frame != last_frame) {
+            const int64_t frame_start_us = esp_timer_get_time();
+            render_lottie_frame(canvas, animation, ctx, (float)frame);
+            stat_pipeline_us += esp_timer_get_time() - frame_start_us;
+            stat_frames++;
+            last_frame = frame;
         }
 
-        render_lottie_frame(canvas, animation, ctx, (float)frame);
-        last_frame = frame;
+        const int64_t now_us = esp_timer_get_time();
+        if (now_us - stat_log_us >= 1000000) {
+            ESP_LOGI(TAG, "playback: %d fps, avg frame pipeline %.1f ms",
+                     stat_frames,
+                     stat_frames ? (float)stat_pipeline_us / stat_frames / 1000.0f : 0.0f);
+            stat_frames = 0;
+            stat_pipeline_us = 0;
+            stat_log_us = now_us;
+        }
+
+        // Sleep until the next frame boundary instead of polling every tick.
+        const int64_t sleep_us = loop_start_us + (int64_t)((frame + 1) * frame_period_us)
+                                 - esp_timer_get_time();
+        if (sleep_us > 0) {
+            TickType_t delay_ticks = pdMS_TO_TICKS(sleep_us / 1000);
+            vTaskDelay(delay_ticks ? delay_ticks : 1);
+        }
     }
 }
 
