@@ -1,0 +1,8 @@
+name: SDL
+version: 3.4.22
+cpe: cpe:2.3:a:libsdl:simple_directmedia_layer:{}:*:*:*:*:*:*:*
+supplier: 'Organization: SDL <https://www.libsdl.org/>'
+description: Simple DirectMedia Layer 3, the SDL preview-window backend of esp_lcd_sim
+url: https://github.com/libsdl-org/SDL
+hash: 4efb4a0d95e8187a77f2574d197e6843e483c5bf
+license: Zlib
