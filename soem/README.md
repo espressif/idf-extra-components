@@ -101,8 +101,11 @@ The following features have not been verified on ESP-IDF in this port:
 
 ## Examples
 
-- [ecat_io](examples/ecat_io): Demonstrates slave discovery, state transitions, and cyclic LRW communication with a digital I/O slave.
-- [ecat_coe](examples/ecat_coe): Demonstrates automatic PDO mapping, cyclic PDO exchange, concurrent CoE SDO access, and application-layer device control with optional Console-based PDO interaction.
+The two examples demonstrate different levels of SOEM integration.
+
+- [ecat_io](examples/ecat_io): A low-level introduction to EtherCAT communication using a LAN9252 digital I/O slave. It demonstrates manual SM/FMMU configuration based on a known process-data layout and cyclic exchange through `ecx_LRW()`. It also serves as a reference for slaves lacking sufficient information for automatic process-data mapping.
+
+- [ecat_coe](examples/ecat_coe): An application-oriented example modeled on the upstream SOEM `ec_sample`. It demonstrates automatic PDO mapping, cyclic process-data exchange in a dedicated RT task, and concurrent CoE SDO communication. It also provides integration patterns for real-time device control and non-real-time application interaction through an RT/NRT PDO bridge, with `esp_console` as an interactive client.
 
 > [!NOTE]
 > Simple slaves without a microcontroller enable ESC device emulation

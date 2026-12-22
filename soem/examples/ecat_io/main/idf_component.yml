@@ -1,4 +1,4 @@
-description: EtherCAT digital IO example
+description: EtherCAT Example with Manual Process Data Mapping and Cyclic LRW
 dependencies:
   espressif/soem:
     version: "*"

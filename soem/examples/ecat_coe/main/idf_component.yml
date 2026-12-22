@@ -1,4 +1,4 @@
-description: EtherCAT CoE and cyclic IO example
+description: EtherCAT Example with Automatic PDO Mapping and Concurrent CoE SDO Access
 dependencies:
   espressif/soem:
     version: "*"
