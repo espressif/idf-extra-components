@@ -17,5 +17,5 @@ jobs:
       - name: Validate SBOM manifests
         run: |
           git config --global safe.directory $(pwd)
-          pip install esp-idf-sbom
+          pip install -r .github/tools/requirements-sbom.txt
           python3 -m esp_idf_sbom manifest validate

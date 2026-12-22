@@ -1,0 +1,30 @@
+version: 2
+updates:
+  - package-ecosystem: gitsubmodule
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+
+  # Keep directories separate: do not group updates across components.
+  - package-ecosystem: pip
+    directories:
+      - /.github/tools
+      - /esp_delta_ota/examples/https_delta_ota/tools
+      - /xymodem/examples/xmodem/tools
+    schedule:
+      interval: weekly
+    versioning-strategy: increase
+    open-pull-requests-limit: 10
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
