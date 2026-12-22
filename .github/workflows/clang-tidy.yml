@@ -35,7 +35,7 @@ jobs:
         shell: bash
         run: |
           . ${IDF_PATH}/export.sh
-          pip install pyclang~=0.2.0
+          pip install -r .github/tools/requirements-clang-tidy.txt
       - name: Run code analysis
         shell: bash
         env:
