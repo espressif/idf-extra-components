@@ -25,7 +25,7 @@ repos:
         pass_filenames: false
         files: '^esp_schedule/(src|include|port)/.*\.[ch]$'
 -   repo: https://github.com/espressif/esp-idf-kconfig.git
-    rev: v2.5.0
+    rev: v3.15.0
     hooks:
     -   id: check-kconfig-files
     -   id: check-deprecated-kconfig-options
