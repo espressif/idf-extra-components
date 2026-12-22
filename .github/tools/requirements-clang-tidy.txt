@@ -1,1 +1,1 @@
-pyclang~=0.2.0
+pyclang~=0.7.0
