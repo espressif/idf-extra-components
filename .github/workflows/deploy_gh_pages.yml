@@ -104,7 +104,7 @@ jobs:
 
       - name: Upload docs artifact for PR review 📦
         if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: docs-preview-pr-${{ github.event.pull_request.number }}
           path: docs_build_output
