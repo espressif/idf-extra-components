@@ -1,0 +1,9 @@
+dependencies:
+  espressif/esp_suit_ota:
+    version: "*"
+    override_path: "../../../"
+  espressif/esp_encrypted_img:
+    version: "*"
+    override_path: "../../../../esp_encrypted_img"
+  protocol_examples_common:
+    path: ${IDF_PATH}/examples/common_components/protocol_examples_common

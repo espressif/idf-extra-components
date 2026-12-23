@@ -1,0 +1,8 @@
+# Name,   Type, SubType, Offset,  Size
+nvs,      data, nvs,     0x9000,  24K,
+otadata,  data, ota,     0xf000,  8K,
+phy_init, data, phy,     0x11000, 4K,
+ota_0,    app,  ota_0,   0x20000, 1280K,
+ota_1,    app,  ota_1,   ,        1280K,
+# the encrypted app is fetched here and checked, then decrypted into the spare slot
+staging,  data, 0x40,    ,        1280K,
