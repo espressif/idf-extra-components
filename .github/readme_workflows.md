@@ -224,12 +224,15 @@ def test_onewire_bus(dut, config):
 ```
 
 This removes only the ESP32-C3/RMT node before `idf-ci` groups test jobs.
-Selectors are combined with AND; values within a selector are alternatives.
-Omit a selector to match any value, or omit both to disable the whole test.
-Markers can also be placed on `pytest.param`; multiple matching rules disable
-the node. A reason is required and logged during collection. These rules also
-apply to local pytest runs. Test exclusions live beside tests; build eligibility
-stays in manifests. A marker cannot enable testing of an unbuilt application.
+Selectors are combined with AND, and values within a selector are alternatives.
+Omit a selector to match any value, but at least one of the expression,
+`targets` or `configs` must be given. Markers can also be placed on
+`pytest.param`. Only the closest marker (function, then class, then module)
+is used, so merge several rules into one marker instead of stacking them.
+A reason is strongly recommended and is logged when the node is deselected.
+Disabled nodes are deselected only in CI. Local pytest runs still execute them.
+Test exclusions live beside tests, and build eligibility stays in manifests. A
+marker cannot enable testing of an unbuilt application.
 
 The optional first argument uses the same boolean parser as manifest `if` rules:
 
@@ -242,17 +245,16 @@ The optional first argument uses the same boolean parser as manifest `if` rules:
 
 Expressions support `IDF_TARGET`, `CONFIG_NAME`, `IDF_VERSION`, version parts,
 and the SDK's SoC capabilities, with manifest operators such as `and`, `or`,
-`in` and comparisons. Conditions and optional target/config selectors must
-match the same application. Syntax errors fail collection. Discovery evaluates
-conditions inside the selected SDK; CI workers use the frozen `TEST_NODES`
-selection instead of re-evaluating them without an SDK.
+`in` and comparisons. A multi-DUT case is disabled as a whole when the
+expression is true for any of its DUTs. Invalid markers and syntax errors fail
+collection. Conditions are evaluated against the SDK found through `IDF_PATH`.
 
-```sh
-python3 -m unittest discover -s .github/tests -p 'test_*.py'
-```
+The marker is provided by `idf-ci`. See the
+[idf-ci `disable_test` guide](https://docs.espressif.com/projects/idf-ci/en/latest/guides/pytest-markers.html#disable-test)
+for more details.
 
-This covers the local `conftest.py` hook test; the CI helper unit tests live
-with the helpers in esp-idf-projects-ci-workflow. In an ESP-IDF environment,
+The CI helper unit tests live with the helpers in
+esp-idf-projects-ci-workflow. In an ESP-IDF environment,
 install the ci-tools `requirements.txt` from
 [esp-idf-projects-ci-workflow](https://github.com/espressif/esp-idf-projects-ci-workflow)
 (`.github/actions/ci-tools`), run `idf-ci test collect -m ''`, and inspect
