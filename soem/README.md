@@ -11,7 +11,7 @@ For SOEM protocol details, use the upstream [SOEM documentation](https://docs.rt
 ## Add the component
 
 ```bash
-idf.py add-dependency "espressif/soem^0.1.0"
+idf.py add-dependency "espressif/soem^0.2.0"
 ```
 
 Include the public header:
@@ -47,7 +47,7 @@ esp_soem_deinit(context);
 
 Open **SOEM Configuration** in `idf.py menuconfig` to set resource limits and timeouts.
 
-The precision of SOEM timeouts and OSAL sleeps depends on `CONFIG_FREERTOS_HZ`. A tick rate of 1000 Hz is recommended, providing 1 ms scheduling granularity. Lower tick rates can make short blocking waits significantly longer than their configured microsecond values.
+The precision of SOEM blocking waits and OSAL sleeps depends on `CONFIG_FREERTOS_HZ`. A tick rate of 1000 Hz is recommended, providing 1 ms scheduling granularity. OSAL sleeps round positive remaining intervals up to FreeRTOS ticks to avoid busy-waiting. Sub-tick scheduling precision is not guaranteed.
 
 `CONFIG_SOEM_EC_MAXSLAVE` controls the upstream `EC_MAXSLAVE` limit and defaults to 32 (range 2–200). Index 0 in SOEM's slave list is reserved for broadcast, so the minimum usable value is 2 (one real slave). Lower this on memory-constrained targets; the SOEM context is allocated on the heap.
 
@@ -63,43 +63,54 @@ What is compiled into the component is not automatically what has been validated
 
 ### Validated
 
-The [ecat_io](examples/ecat_io) example on ESP32-P4 (internal EMAC) has been tested with one digital-IO slave:
+The following features have been tested on ESP32-P4 using its internal EMAC, with one slave per setup.
 
-- Raw EtherCAT frame transmit and receive through `esp_eth`
+The [ecat_io](examples/ecat_io) example, tested with a LAN9252 digital I/O slave, validates:
+
+- Raw EtherCAT frame transmission and reception through `esp_eth`
 - Slave discovery with `ecx_config_init()`
-- INIT → PRE-OP → SAFE-OP → OP
+- INIT → PRE-OP → SAFE-OP → OP state transitions
 - Process-data exchange with cyclic LRW
 
-Cyclic timing in the example uses `esp_timer`. That is a functional period, not a hard real-time or Distributed Clocks guarantee.
+The [ecat_coe](examples/ecat_coe) example, tested with an EV1616DP digital I/O slave, additionally validates:
+
+- Automatic PDO mapping and IOmap construction with `ecx_config_map_group()`
+- Cyclic PDO exchange with `ecx_send_processdata()` and `ecx_receive_processdata()`
+- CoE SDO uploads and Object Dictionary index enumeration via SDO Info
+- Concurrent cyclic PDO exchange and CoE mailbox communication using SOEM's cyclic mailbox handler
+- CoE SDO downloads (`ecx_SDOwrite()`), verified during development
+
+Both examples demonstrate functional cyclic communication, without hard real-time or Distributed Clocks guarantees.
 
 ### Compiled but not validated
 
-These SOEM modules are built. The APIs exist, but they have not been verified on ESP-IDF in this port:
+The following features have not been verified on ESP-IDF in this port:
 
-- Multiple slaves on one network
-- Automatic PDO mapping (`ecx_config_map_group`) from a complete SII
-- Mailbox protocols: CoE/SDO, FoE, EoE, SoE
+- Automatic PDO mapping from SII alone
+- Mailbox protocols: FoE, EoE, SoE
 - Distributed Clocks
-- The IOmap path (`ecx_send_processdata` / `ecx_receive_processdata`)
 - ENI-based configuration
 - Slave recovery / hot-connect
-- Multi-threaded use (cyclic I/O and mailbox transfer at same time)
 - Ethernet drivers other than ESP32-P4 internal EMAC
 
 ### Not supported
 
 - Redundant NICs (`ecx_init_redundant`)
 - Hard real-time cycle guarantees
-- Concurrent mapping threads
+- Parallel PDO mapping across multiple slaves (disabled due to [known race conditions in upstream SOEM](https://github.com/OpenEtherCATsociety/SOEM/issues/535))
 
-## Example
+## Examples
 
-The [ecat_io](examples/ecat_io) example demonstrates slave discovery, state transitions and cyclic process-data communication on ESP32-P4.
+The two examples demonstrate different levels of SOEM integration.
+
+- [ecat_io](examples/ecat_io): A low-level introduction to EtherCAT communication using a LAN9252 digital I/O slave. It demonstrates manual SM/FMMU configuration based on a known process-data layout and cyclic exchange through `ecx_LRW()`. It also serves as a reference for slaves lacking sufficient information for automatic process-data mapping.
+
+- [ecat_coe](examples/ecat_coe): An application-oriented example modeled on the upstream SOEM `ec_sample`. It demonstrates automatic PDO mapping, cyclic process-data exchange in a dedicated RT task, and concurrent CoE SDO communication. It also provides integration patterns for real-time device control and non-real-time application interaction through an RT/NRT PDO bridge, with `esp_console` as an interactive client.
 
 > [!NOTE]
 > Simple slaves without a microcontroller enable ESC device emulation
 > (`0x0141[0] = 1`). For those devices the master must not leave the
-> AL Status Error/Ack bit set. `ecx_config_init()` writes `PRE-OP | ACK`
+> AL Status Error/Ack bit set. By default, `ecx_config_init()` writes `PRE-OP | ACK`
 > and does not wait. Request plain PRE-OP afterwards and wait until the
 > slave state is exactly `EC_STATE_PRE_OP` (no error bit). See ETG ESC
 > documentation, Device emulation (ESM emulation).
@@ -108,6 +119,6 @@ The [ecat_io](examples/ecat_io) example demonstrates slave discovery, state tran
 
 The upstream SOEM library and adapted OSAL/OSHW files are dual-licensed under GPLv3 and a commercial license. Using this component in a commercial product typically requires a SOEM commercial license from RT-Labs.
 
-The independently developed ESP-IDF wrapper (`esp_soem.c`, `esp_soem.h`) and example are licensed under the Apache License 2.0.
+The independently developed ESP-IDF wrapper (`esp_soem.c`, `esp_soem.h`) and examples are licensed under the Apache License 2.0.
 
 See [LICENSE](LICENSE) for details.
