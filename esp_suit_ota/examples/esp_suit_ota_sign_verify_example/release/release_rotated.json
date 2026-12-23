@@ -1,0 +1,9 @@
+{
+  "sequence_number": 3,
+  "vendor": "espressif.com",
+  "class": "esp-suit-ota-sign-verify-example",
+  "components": [
+    { "id": ["esp32c5", "app"], "file": "../build_v2/esp_suit_ota_sign_verify_example.bin", "uri": "app.bin" }
+  ],
+  "signing": { "keys": ["../main/keys/manifest_key_next.pem"] }
+}

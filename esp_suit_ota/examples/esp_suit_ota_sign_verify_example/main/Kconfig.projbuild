@@ -1,0 +1,9 @@
+menu "Example Configuration"
+
+    config EXAMPLE_MANIFEST_URL
+        string "Manifest URL"
+        default "https://192.168.1.10:8070/release.suit"
+        help
+            URL of the SUIT envelope. Payload URIs in the manifest resolve against it.
+
+endmenu
