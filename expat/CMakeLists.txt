@@ -31,21 +31,6 @@ if(NOT "${_expat_idf_target}" STREQUAL "linux")
 endif()
 unset(_expat_idf_target)
 
-# idf_component_register() calls link_libraries() for IDF's common
-# requirements. add_subdirectory() inherits those, so the upstream
-# target picks up __idf_* (headers and libs, e.g. esp_libc). That is
-# what we want. CMake then rejects export(TARGETS ...) because those
-# libraries are not in an export set.
-#
-# IDF never loads the generated build-tree *-targets.cmake, so export()
-# is defined empty on purpose.
-#
-# The body stays empty: do not call _export(). A second component may
-# define the same empty export(); CMake would then alias _export to
-# this no-op, and forwarding would recurse.
-function(export)
-endfunction()
-
 add_subdirectory(./expat/expat ${CMAKE_CURRENT_BINARY_DIR}/upstream)
 
 # expat.h also reads these; consumers need the prototypes.
