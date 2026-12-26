@@ -1,0 +1,4 @@
+dependencies:
+  espressif/l8w8jwt:
+    version: "*"
+    override_path: "../.."

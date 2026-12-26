@@ -1,0 +1,9 @@
+l8w8jwt/test_apps:
+  enable:
+    - if: IDF_VERSION_MAJOR >= 6 and IDF_TARGET in ["esp32", "esp32c3"]
+      reason: "Requires Mbed TLS v4.1 (IDF >= 6.0); sufficient to test on one Xtensa and one RISC-V target"
+
+l8w8jwt/examples/es256:
+  enable:
+    - if: IDF_VERSION_MAJOR >= 6 and INCLUDE_DEFAULT == 1
+      reason: "Requires Mbed TLS v4.1 (IDF >= 6.0)"

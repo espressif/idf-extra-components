@@ -58,6 +58,7 @@ jobs:
             jsmn
             json_generator
             json_parser
+            l8w8jwt
             led_strip
             libsodium
             lua

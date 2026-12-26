@@ -23,6 +23,8 @@ submodules:
   - "/expat/expat/"
   - "/fmt/fmt/"
   - "/freetype/freetype/"
+  - "/l8w8jwt/l8w8jwt/"
+  - "/l8w8jwt/port/private_include/"
   - "/libjpeg-turbo/libjpeg-turbo/"
   - "/libpng/libpng/"
   - "/libsodium/libsodium/"
