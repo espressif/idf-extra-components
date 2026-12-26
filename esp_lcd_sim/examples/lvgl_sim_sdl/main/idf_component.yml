@@ -1,0 +1,7 @@
+## IDF Component Manager Manifest File
+dependencies:
+  idf: ">=6.2.0"
+  lvgl/lvgl: "9.6.0"
+  espressif/esp_lcd_sim:
+    version: "*"
+    override_path: "../../../"

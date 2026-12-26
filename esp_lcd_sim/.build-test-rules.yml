@@ -1,0 +1,15 @@
+esp_lcd_sim/examples/lvgl_sim_sdl:
+  enable:
+    - if: IDF_TARGET == "linux"
+      reason: The example is a host simulation, the SDL panel needs the host (POSIX) target
+  disable:
+    - if: IDF_VERSION_MAJOR < 6 or (IDF_VERSION_MAJOR == 6 and IDF_VERSION_MINOR < 2)
+      reason: The example uses esp_timer and esp_console_new_repl_stdio() on linux, which require ESP-IDF v6.2 or above
+
+esp_lcd_sim/host_test:
+  enable:
+    - if: IDF_TARGET == "linux"
+      reason: The component is a host-only SDL panel
+  disable:
+    - if: IDF_VERSION_MAJOR < 6 or (IDF_VERSION_MAJOR == 6 and IDF_VERSION_MINOR < 2)
+      reason: Linux host esp_lcd panel operations used by the tests require ESP-IDF v6.2 or above
