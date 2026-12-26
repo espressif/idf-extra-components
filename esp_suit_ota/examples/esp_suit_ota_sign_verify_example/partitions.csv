@@ -1,0 +1,8 @@
+# Name,   Type, SubType, Offset,  Size
+# With Secure Boot V2 the bootloader is larger: move the table to 0xD000 with
+# CONFIG_PARTITION_TABLE_OFFSET (README.md). The offsets below follow the table.
+nvs,      data, nvs,     ,        24K,
+otadata,  data, ota,     ,        8K,
+phy_init, data, phy,     ,        4K,
+ota_0,    app,  ota_0,   0x20000, 1536K,
+ota_1,    app,  ota_1,   ,        1536K,

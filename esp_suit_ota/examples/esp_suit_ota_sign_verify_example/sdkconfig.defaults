@@ -1,0 +1,9 @@
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+
+# Secure Boot is NOT enabled here: enabling it burns eFuses, which cannot be undone.
+# README.md shows how to add ESP-IDF Secure Boot V2 on a board you are ready to lock.

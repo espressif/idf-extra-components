@@ -1,0 +1,9 @@
+{
+  "sequence_number": 2,
+  "vendor": "espressif.com",
+  "class": "esp-suit-ota-pre-encrypted-example",
+  "components": [
+    { "id": ["esp32c5", "app"], "file": "../build_v2/esp_suit_ota_pre_encrypted_example_pre_enc.bin", "uri": "app_pre_enc.bin" }
+  ],
+  "signing": { "keys": ["../main/keys/manifest_key.pem"] }
+}
