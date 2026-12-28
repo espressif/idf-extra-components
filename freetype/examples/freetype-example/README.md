@@ -2,9 +2,20 @@
 
 This is a simple example of initializing FreeType library, loading a font from a filesystem, and rendering a line of text.
 
-The font file (DejaVu Sans) is downloaded at compile time and is added into a LittleFS filesystem image. The filesystem is flashed to the board together with the application. The example loads the font file and renders "FreeType" text into the console as ASCII art.
+The example loads a bundled subset of DejaVu Sans from a LittleFS filesystem image (flashed to the board together with the application) and renders "FreeType" text into the console as ASCII art.
 
 This example doesn't require any special hardware and can run on any development board.
+
+## Font asset
+
+`main/assets/DejaVuSans-FreeType.ttf` is a 4.6 KiB subset generated from [DejaVu Sans](https://github.com/espressif/esp-docs/raw/f036a337d8bee5d1a93b2264ecd29255baec4260/src/esp_docs/fonts/DejaVuSans.ttf) (Version 2.33) containing only the glyphs used in `"FreeType"`, generated with:
+
+```bash
+pyftsubset DejaVuSans.ttf --text="FreeType" \
+    --output-file=DejaVuSans-FreeType.ttf
+```
+
+The source font is distributed under the Bitstream Vera and Arev Fonts licenses (with DejaVu changes in the public domain); a copy of the license notice is included at `main/assets/LICENSE-DejaVu.txt`.
 
 ## Building and running
 
