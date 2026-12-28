@@ -42,7 +42,6 @@ jobs:
             esp_flash_dispatcher
             esp_ext_part_tables
             esp_gcov
-            esp_isotp
             esp_lcd_sim
             esp_lcd_qemu_rgb
             esp_lcd_screenshot
