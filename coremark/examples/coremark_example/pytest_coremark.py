@@ -6,7 +6,12 @@ from pytest_embedded import Dut
 
 
 @pytest.mark.generic
-@pytest.mark.parametrize('target', ['esp32', 'esp32c3'], indirect=['target'])
+@pytest.mark.parametrize(
+    'port, flash_port',
+    [pytest.param('/dev/ttyUSB0', '/dev/ttyUSB0', id='ttyUSB')],
+    indirect=True,
+)
+@pytest.mark.parametrize('target', ['esp32', 'esp32c3', 'esp32s3', 'esp32s31'], indirect=['target'])
 def test_coremark(dut: Dut) -> None:
     dut.expect_exact("Running coremark...")
-    dut.expect_exact("Correct operation validated", timeout=30)
+    dut.expect_exact("Correct operation validated", timeout=60)

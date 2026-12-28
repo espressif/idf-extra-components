@@ -1,15 +1,12 @@
 /*
  * SPDX-FileCopyrightText: 2018 EEMBC
- * SPDX-FileContributor: 2023 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileContributor: 2023-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include "coremark.h"
 #include "core_portme.h"
-#include "sdkconfig.h"
-#include <stdint.h>
-#include <stddef.h>
 #include "esp_timer.h"
 
 #if VALIDATION_RUN
@@ -27,27 +24,14 @@ volatile ee_s32 seed1_volatile = 0x8;
 volatile ee_s32 seed2_volatile = 0x8;
 volatile ee_s32 seed3_volatile = 0x8;
 #endif
-volatile ee_s32 seed4_volatile = 0;
+volatile ee_s32 seed4_volatile = ITERATIONS;
 volatile ee_s32 seed5_volatile = 0;
-/* Porting : Timing functions
-    How to capture time and convert to seconds must be ported to whatever is supported by the platform.
-    e.g. Read value from on board RTC, read value from cpu clock cycles performance counter etc.
-    Sample implementation for standard time.h and windows.h definitions included.
-*/
-/* Define : TIMER_RES_DIVIDER
-    Divider to trade off timer resolution and total time that can be measured.
-
-    Use lower values to increase resolution, but make sure that overflow does not occur.
-    If there are issues with the return value overflowing, increase this value.
-    */
-
-#define NSECS_PER_SEC CLOCKS_PER_SEC
-#define CORETIMETYPE ee_u32
-#define GETMYTIME(_t) (*_t=(ee_u32)(esp_timer_get_time()/1000))
-#define MYTIMEDIFF(fin,ini) ((fin)-(ini) ) /* 32-bit Timer overflow */
-#define TIMER_RES_DIVIDER 1
-#define SAMPLE_TIME_IMPLEMENTATION 1
-#define EE_TICKS_PER_SEC (1000)
+/* Timing: esp_timer_get_time() returns microseconds since boot as a 64-bit value, so the
+   full microsecond resolution is kept and the counter does not overflow during a run. */
+#define CORETIMETYPE CORE_TICKS
+#define GETMYTIME(_t) (*_t = (CORETIMETYPE)esp_timer_get_time())
+#define MYTIMEDIFF(fin, ini) ((fin) - (ini))
+#define EE_TICKS_PER_SEC 1000000
 
 /** Define Host specific (POSIX), or target specific global time variables. */
 static CORETIMETYPE start_time_val, stop_time_val;
@@ -77,9 +61,7 @@ void stop_time(void)
 
     Actual value returned may be cpu cycles, milliseconds or any other value,
     as long as it can be converted to seconds by <time_in_secs>.
-    This methodology is taken to accommodate any hardware or simulated platform.
-    The sample implementation returns millisecs by default,
-    and the resolution is controlled by <TIMER_RES_DIVIDER>
+    This port returns microseconds measured by esp_timer_get_time().
 */
 CORE_TICKS get_time(void)
 {
@@ -106,6 +88,8 @@ ee_u32 default_num_contexts = 1;
 */
 void portable_init(core_portable *p, int *argc, char *argv[])
 {
+    (void)argc;
+    (void)argv;
     if (sizeof(ee_ptr_int) != sizeof(ee_u8 *)) {
         ee_printf("ERROR! Please define ee_ptr_int to a type that holds a pointer!\n");
     }
