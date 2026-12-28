@@ -60,7 +60,7 @@ static void init_freetype(void)
 static void load_font(void)
 {
     FT_Error error = FT_New_Face(s_library,
-                                 "/fonts/DejaVuSans.ttf",
+                                 "/fonts/DejaVuSans-FreeType.ttf",
                                  0,
                                  &s_face);
     if (error) {
