@@ -16,7 +16,6 @@ submodules:
   - "/dhara/dhara/"
   - "/eigen/eigen/"
   - "/esp_delta_ota/detools/"
-  - "/esp_isotp/isotp-c/"
   - "/esp_jpeg/tjpgd/"
   - "/esp_lcd_sim/SDL/"
   - "/esp_sysview/src/SEGGER/"

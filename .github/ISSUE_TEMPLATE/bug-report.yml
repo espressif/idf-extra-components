@@ -39,7 +39,6 @@ body:
         - esp_flash_dispatcher
         - esp_ext_part_tables
         - esp_gcov
-        - esp_isotp
         - esp_jpeg
         - esp_lcd_sim
         - esp_lcd_qemu_rgb
