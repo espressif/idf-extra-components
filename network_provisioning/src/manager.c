@@ -162,6 +162,11 @@ struct network_prov_mgr_ctx {
     /* Delay after which resources will be cleaned up asynchronously
      * upon execution of network_prov_mgr_stop_provisioning() */
     uint32_t cleanup_delay;
+    /* Task currently delivering async NETWORK_PROV_END notifications while
+     * prov_state remains STOPPING, plus a stack flag cleared on normal return
+     * and set if that same task invokes network_prov_mgr_deinit() reentrantly. */
+    TaskHandle_t end_notify_task;
+    bool *end_notify_deinit;
     /* Scan status */
     bool scanning;
 #ifdef CONFIG_NETWORK_PROV_NETWORK_TYPE_WIFI
@@ -916,19 +921,39 @@ static void prov_stop_and_notify(bool is_async)
     ESP_LOGI(TAG, "Provisioning stopped");
 
     if (is_async) {
+        bool deinit_called = false;
+
+        /* Keep prov_state in NETWORK_PROV_STATE_STOPPING until END callbacks
+         * and event posting complete so concurrent network_prov_mgr_deinit()
+         * and network_prov_mgr_wait() callers wait for END notification to
+         * finish before tearing down callback user_data. Record the notifying
+         * task so a reentrant network_prov_mgr_deinit() from an END callback
+         * can complete without deadlocking on STOPPING. */
         ACQUIRE_LOCK(prov_ctx_lock);
-        prov_ctx->prov_state = NETWORK_PROV_STATE_IDLE;
+        prov_ctx->end_notify_task = xTaskGetCurrentTaskHandle();
+        prov_ctx->end_notify_deinit = &deinit_called;
         RELEASE_LOCK(prov_ctx_lock);
 
         ESP_LOGD(TAG, "execute_event_cb : %d", NETWORK_PROV_END);
+        /* Queue NETWORK_PROV_END before invoking callbacks so a reentrant
+         * network_prov_mgr_deinit() inside app_cb() queues NETWORK_PROV_DEINIT
+         * strictly after NETWORK_PROV_END. */
+        if (esp_event_post(NETWORK_PROV_EVENT, NETWORK_PROV_END, NULL, 0, portMAX_DELAY) != ESP_OK) {
+            ESP_LOGE(TAG, "Failed to post event NETWORK_PROV_END");
+        }
         if (scheme_cb) {
             scheme_cb(scheme_data, NETWORK_PROV_END, NULL);
         }
-        if (app_cb) {
+        if (app_cb && !deinit_called) {
             app_cb(app_data, NETWORK_PROV_END, NULL);
         }
-        if (esp_event_post(NETWORK_PROV_EVENT, NETWORK_PROV_END, NULL, 0, portMAX_DELAY) != ESP_OK) {
-            ESP_LOGE(TAG, "Failed to post event NETWORK_PROV_END");
+
+        if (!deinit_called) {
+            ACQUIRE_LOCK(prov_ctx_lock);
+            prov_ctx->end_notify_task = NULL;
+            prov_ctx->end_notify_deinit = NULL;
+            prov_ctx->prov_state = NETWORK_PROV_STATE_IDLE;
+            RELEASE_LOCK(prov_ctx_lock);
         }
     }
 }
@@ -950,10 +975,14 @@ static bool network_prov_mgr_stop_service(bool blocking)
 {
     if (blocking) {
         /* Wait for any ongoing calls to network_prov_mgr_start_service() or
-         * network_prov_mgr_stop_service() from another thread to finish */
+         * network_prov_mgr_stop_service() from another thread to finish.
+         * Do not wait when this task is delivering async NETWORK_PROV_END
+         * callbacks and entered network_prov_mgr_deinit() reentrantly. */
+        TaskHandle_t self = xTaskGetCurrentTaskHandle();
         while (prov_ctx && (
                     prov_ctx->prov_state == NETWORK_PROV_STATE_STARTING ||
-                    prov_ctx->prov_state == NETWORK_PROV_STATE_STOPPING)) {
+                    (prov_ctx->prov_state == NETWORK_PROV_STATE_STOPPING &&
+                     prov_ctx->end_notify_task != self))) {
             RELEASE_LOCK(prov_ctx_lock);
             vTaskDelay(100 / portTICK_PERIOD_MS);
             ACQUIRE_LOCK(prov_ctx_lock);
@@ -974,7 +1003,9 @@ static bool network_prov_mgr_stop_service(bool blocking)
         }
     }
 
-    if (!prov_ctx || prov_ctx->prov_state == NETWORK_PROV_STATE_IDLE) {
+    if (!prov_ctx || prov_ctx->prov_state == NETWORK_PROV_STATE_IDLE ||
+            (blocking && prov_ctx->prov_state == NETWORK_PROV_STATE_STOPPING &&
+             prov_ctx->end_notify_task == xTaskGetCurrentTaskHandle())) {
         ESP_LOGD(TAG, "Provisioning not running");
         return false;
     }
@@ -1696,6 +1727,13 @@ static void thread_timeout_timer_cb(void *arg)
     ACQUIRE_LOCK(prov_ctx_lock);
     if (!prov_ctx) {
         ESP_LOGE(TAG, "Invalid state of Provisioning app");
+        RELEASE_LOCK(prov_ctx_lock);
+        return;
+    }
+
+    /* Ignore stale timeout if provisioning is no longer waiting to attach
+     * (e.g. already attached, failed, stopping, or idle after timer deletion). */
+    if (prov_ctx->prov_state != NETWORK_PROV_STATE_DATASET_RECV) {
         RELEASE_LOCK(prov_ctx_lock);
         return;
     }
@@ -2432,6 +2470,13 @@ esp_err_t network_prov_mgr_deinit(void)
 
     network_prov_cb_func_t scheme_cb = prov_ctx->mgr_config.scheme_event_handler.event_cb;
     void *scheme_data = prov_ctx->mgr_config.scheme_event_handler.user_data;
+
+    /* If called reentrantly from prov_stop_and_notify(true)'s END callback,
+     * inform that frame before freeing prov_ctx and deleting prov_ctx_lock. */
+    if (prov_ctx->end_notify_task == xTaskGetCurrentTaskHandle() &&
+            prov_ctx->end_notify_deinit) {
+        *prov_ctx->end_notify_deinit = true;
+    }
 
     /* Free manager context */
     free(prov_ctx);
