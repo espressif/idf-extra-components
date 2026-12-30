@@ -240,7 +240,11 @@ static const char *json_tok_number(jparse_ctx_t *jctx, json_tok_t *tok, char *bu
         return s;
     }
     if (n >= size) {
-        if (!heap || !(*heap = malloc(n + 1))) {
+        if (!heap) {
+            return NULL;
+        }
+        *heap = malloc(n + 1);
+        if (!*heap) {
             return NULL;
         }
         copy = *heap;

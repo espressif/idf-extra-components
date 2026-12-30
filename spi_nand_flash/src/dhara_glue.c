@@ -275,7 +275,7 @@ int dhara_nand_is_bad(const struct dhara_nand *n, dhara_block_t b)
     spi_nand_flash_device_t *dev_handle = dhara_priv_data->parent_handle;
     ret = nand_is_bad(dev_handle, b, &is_bad_status);
 #endif
-    if (ret || is_bad_status == true) {
+    if (ret || is_bad_status) {
         return 1;
     }
     return 0;
@@ -293,7 +293,6 @@ void dhara_nand_mark_bad(const struct dhara_nand *n, dhara_block_t b)
     spi_nand_flash_device_t *dev_handle = dhara_priv_data->parent_handle;
     nand_mark_bad(dev_handle, b);
 #endif
-    return;
 }
 
 int dhara_nand_is_free(const struct dhara_nand *n, dhara_page_t p)
@@ -315,7 +314,7 @@ int dhara_nand_is_free(const struct dhara_nand *n, dhara_page_t p)
     if (ret != ESP_OK) {
         return 0;
     }
-    if (is_free_status == true) {
+    if (is_free_status) {
         return 1;
     }
     return 0;

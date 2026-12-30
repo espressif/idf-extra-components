@@ -122,9 +122,7 @@ err:
 
 esp_err_t esp_jpeg_get_image_info(esp_jpeg_image_cfg_t *cfg, esp_jpeg_image_output_t *img)
 {
-    if (cfg == NULL || img == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    } else if (cfg->indata == NULL || cfg->indata_size < 5) {
+    if (cfg == NULL || img == NULL || cfg->indata == NULL || cfg->indata_size < 5) {
         return ESP_ERR_INVALID_ARG;
     }
     esp_err_t ret = ESP_FAIL;

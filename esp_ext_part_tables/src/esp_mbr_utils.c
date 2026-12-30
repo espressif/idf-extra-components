@@ -84,7 +84,7 @@ uint32_t esp_mbr_lba_align(uint32_t lba, esp_ext_part_sector_size_t sector_size,
 
 bool esp_mbr_littlefs_block_size_valid(uint64_t val)
 {
-    return val >= ESP_MBR_LITTLEFS_BLOCK_SIZE_MIN && val <= ESP_MBR_LITTLEFS_BLOCK_SIZE_MAX && (val & (val - 1)) == 0;
+    return val >= ESP_MBR_LITTLEFS_BLOCK_SIZE_MIN && val <= (uint64_t)ESP_MBR_LITTLEFS_BLOCK_SIZE_MAX && (val & (val - 1)) == 0;
 }
 
 static bool default_known_supported_partition_types(uint8_t type, esp_ext_part_type_known_t *out_type_parsed)
@@ -203,15 +203,13 @@ static bool match_mountable_fn(const esp_ext_part_t *info, void *ctx)
     case ESP_EXT_PART_TYPE_FAT16:
     case ESP_EXT_PART_TYPE_FAT32:
         return true; // FatFs is part of ESP-IDF
+#if defined(ESP_EXT_PART_HAS_LITTLEFS) || (defined(__has_include) && __has_include("esp_littlefs.h"))
     case ESP_EXT_PART_TYPE_LITTLEFS:
         // Mountable only if the LittleFS component is available to this library at
         // compile time (its header is visible), or explicitly forced by the consumer,
         // and the partition carries a usable block size (without one it cannot be
         // mounted, and it may not be LittleFS at all - 0xC3 is also used by others).
-#if defined(ESP_EXT_PART_HAS_LITTLEFS) || (defined(__has_include) && __has_include("esp_littlefs.h"))
         return (info->flags & ESP_EXT_PART_FLAG_EXTRA) && esp_mbr_littlefs_block_size_valid(info->extra);
-#else
-        return false;
 #endif
     default:
         return false;

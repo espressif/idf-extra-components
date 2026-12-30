@@ -149,6 +149,8 @@ static int callback_on_frame_send(nghttp2_session *session,
 #endif
         }
         break;
+    default:
+        break;
     }
     return 0;
 }

@@ -912,6 +912,8 @@ static int esp_linenoise_edit(esp_linenoise_instance_t *instance, char *buffer, 
                         case '3': /* Delete key. */
                             esp_linenoise_edit_delete(instance);
                             break;
+                        default:
+                            break;
                         }
                     }
                 } else {
@@ -934,6 +936,8 @@ static int esp_linenoise_edit(esp_linenoise_instance_t *instance, char *buffer, 
                     case 'F': /* End*/
                         esp_linenoise_edit_move_end(instance);
                         break;
+                    default:
+                        break;
                     }
                 }
             }
@@ -949,6 +953,8 @@ static int esp_linenoise_edit(esp_linenoise_instance_t *instance, char *buffer, 
                     break;
                 case 'F': /* End*/
                     esp_linenoise_edit_move_end(instance);
+                    break;
+                default:
                     break;
                 }
             }

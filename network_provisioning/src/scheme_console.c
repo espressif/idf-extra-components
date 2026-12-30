@@ -17,8 +17,6 @@
 
 static const char *TAG = "network_prov_scheme_console";
 
-extern const network_prov_scheme_t network_prov_scheme_console;
-
 static esp_err_t prov_start(protocomm_t *pc, void *config)
 {
     if (!pc) {
