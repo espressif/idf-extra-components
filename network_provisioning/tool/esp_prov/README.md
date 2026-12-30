@@ -112,7 +112,9 @@ This requires the following python libraries to run:
 * `protobuf`
 * `cryptography`
 
-To install the dependency packages needed, please run the following command in `$IDF_PATH` directory:
+### Option 1: Using ESP-IDF
+
+To install the dependency packages via ESP-IDF, run the following command in the `$IDF_PATH` directory:
 
 For ESP-IDF v5.1:
 ```shell
@@ -128,19 +130,37 @@ For ESP-IDF v6.0 or later:
 ```shell
 bash install.sh --enable-ci
 ```
-or
-1) Create Virtual env.
-```
-python -m venv .venv
-```
-2) Activate virtual env
-```
-source .venv/Scripts/activate  (Linux)
-.venv\Scripts\activate.bat (windows)
-```
-3) Install dependencies
-```
-pip install -r requirements.txt
-```
-**Note:** For troubleshooting errors with Bluetooth LE transport, please refer this [link](https://bleak.readthedocs.io/en/latest/troubleshooting.html).
 
+### Option 2: Using a standalone Python virtual environment
+
+Alternatively, to install only the `esp_prov` dependencies without running `install.sh`, run the following commands from the `network_provisioning/tool/esp_prov` directory:
+
+1. Create a virtual environment:
+   ```shell
+   # Linux / macOS
+   python3 -m venv .venv
+
+   # Windows
+   python -m venv .venv
+   ```
+
+2. Activate the virtual environment:
+   ```shell
+   # Linux / macOS
+   source .venv/bin/activate
+
+   # Windows (Command Prompt)
+   .venv\Scripts\activate.bat
+
+   # Windows (PowerShell)
+   .venv\Scripts\Activate.ps1
+   ```
+
+3. Install dependencies:
+   ```shell
+   pip install -r requirements.txt
+   ```
+
+> **Note:** `IDF_PATH` must still be set in your environment when running `esp_prov.py`, as it loads the `protocomm` protobuf definitions from `$IDF_PATH/components/protocomm/python/`.
+
+**Note:** For troubleshooting errors with Bluetooth LE transport, please refer this [link](https://bleak.readthedocs.io/en/latest/troubleshooting.html).

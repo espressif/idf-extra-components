@@ -6,6 +6,7 @@ sdkconfig.old
 dependencies.lock
 **/managed_components/**
 .vscode/
+.venv/
 .cache
 .DS_Store
 warnings.txt
