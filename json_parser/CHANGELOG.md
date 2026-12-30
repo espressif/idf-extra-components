@@ -1,3 +1,23 @@
+# 3.0.0
+
+## Fixes
+
+- Public API functions now return `OS_FAIL` (`-1`) on failure, matching the
+  value defined in `json_parser.h`. Previously they returned `-OS_FAIL` (`1`).
+  Success is unchanged (`0` / `OS_SUCCESS`).
+
+## Breaking changes
+
+- The failure value changes from `1` to `-1`. Callers that test for an error
+  with `> 0`, `== 1`, or `== -OS_FAIL` must be updated.
+ - Migration note: do not rely on the sign of the return value (`< 0` / `> 0`)
+   for this API. Prefer robust checks against the defined status values, e.g.
+   `ret != OS_SUCCESS` (or `ret == OS_FAIL`), rather than comparing to a
+   specific numeric literal.
+- Callers that test `< 0` or `== OS_FAIL` will now see failures that were
+  previously reported as `1` and went unnoticed. Make sure the newly visible
+  error path is handled properly.
+
 # 2.2.0
 
 ## Features
