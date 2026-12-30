@@ -86,6 +86,10 @@
 	path = brotli/brotli
 	url = https://github.com/google/brotli.git
 
+[submodule "yogalayout/yoga"]
+	path = yogalayout/yoga
+	url = https://github.com/react/yoga.git
+
 [submodule "lz4/lz4"]
 	path = lz4/lz4
 	url = https://github.com/lz4/lz4.git

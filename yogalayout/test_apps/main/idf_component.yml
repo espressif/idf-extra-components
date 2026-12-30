@@ -1,0 +1,4 @@
+dependencies:
+  espressif/yogalayout:
+    version: "*"
+    override_path: "../.."

@@ -25,6 +25,7 @@ submodules:
   - "/freetype/freetype/"
   - "/libjpeg-turbo/libjpeg-turbo/"
   - "/libpng/libpng/"
+  - "/lz4/lz4/"
   - "/libsodium/libsodium/"
   - "/lua/lua/"
   - "/nghttp/nghttp2/"
@@ -35,6 +36,7 @@ submodules:
   - "/soem/soem/"
   - "/supertinycron/supertinycron/"
   - "/thorvg/thorvg/"
+  - "/yogalayout/yoga/"
   - "/zlib/zlib/"
 
 generated_code:
