@@ -1,0 +1,10 @@
+{
+  "sequence_number": 2,
+  "vendor": "espressif.com",
+  "class": "esp-suit-ota-enc-payload-example",
+  "components": [
+    { "id": ["esp32c5", "app"], "file": "../build_v2/esp_suit_ota_enc_payload_example.bin", "uri": "app.bin" }
+  ],
+  "signing": { "keys": ["../main/keys/manifest_key.pem"] },
+  "encryption": { "recipient": "../main/keys/device_pub.bin", "content": "A128GCM" }
+}
