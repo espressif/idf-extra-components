@@ -70,10 +70,6 @@
 	path = argtable3/argtable3
 	url = https://github.com/argtable/argtable3.git
 
-[submodule "cjson/cJSON"]
-	path = cjson/cJSON
-	url = https://github.com/DaveGamble/cJSON.git
-
 [submodule "lua/lua"]
 	path = lua/lua
 	url = https://github.com/lua/lua.git

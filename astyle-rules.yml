@@ -12,7 +12,6 @@ submodules:
   - "/cbor/tinycbor/"
   - "/coap/libcoap/"
   - "/coremark/coremark/"
-  - "/cjson/cJSON/"
   - "/dhara/dhara/"
   - "/eigen/eigen/"
   - "/esp_delta_ota/detools/"
