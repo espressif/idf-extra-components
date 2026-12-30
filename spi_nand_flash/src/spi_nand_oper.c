@@ -149,7 +149,7 @@ static uint16_t check_length_alignment(spi_nand_flash_device_t *handle, uint16_t
 {
     uint16_t data_len = length;
 
-    bool is_length_unaligned = (length & (alignment - 1)) ? true : false;
+    bool is_length_unaligned = (length & (alignment - 1)) != 0;
     if (is_length_unaligned) {
         if (length < alignment) {
             data_len = ((length + alignment) & ~(alignment - 1));

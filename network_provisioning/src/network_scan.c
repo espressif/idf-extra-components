@@ -483,7 +483,6 @@ static void network_prov_scan_cmd_cleanup(NetworkScanPayload *resp, void *priv_d
         ESP_LOGE(TAG, "Unsupported response type in cleanup_handler");
         break;
     }
-    return;
 }
 
 static esp_err_t network_prov_scan_cmd_dispatcher(NetworkScanPayload *req,

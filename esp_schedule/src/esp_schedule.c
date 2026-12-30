@@ -13,7 +13,7 @@
 
 static const char *TAG = "esp_schedule";
 
-#define SECONDS_TILL_2020 ((2020 - 1970) * 365 * 24 * 3600)
+#define SECONDS_TILL_2020 ((2020 - 1970LL) * 365 * 24 * 3600)
 #define MINUTES_IN_DAY (60 * 24)
 
 /* Longest gap between two leap years, in years. Normally 4, but a century that

@@ -24,7 +24,6 @@ typedef struct softap_config {
 
 static const char *TAG = "network_prov_scheme_softap";
 
-extern const network_prov_scheme_t network_prov_scheme_softap;
 static void *scheme_softap_prov_httpd_handle;
 static esp_err_t start_wifi_ap(const char *ssid, const char *pass)
 {

@@ -419,9 +419,9 @@ static void network_prov_config_command_cleanup(NetworkConfigPayload *resp, void
                 free(resp->resp_get_wifi_status->wifi_connected);
             }
             break;
-        case WIFI_STATION_STATE__ConnectionFailed:
-            break;
         default:
+            // WIFI_STATION_STATE__Disconnected and WIFI_STATION_STATE__ConnectionFailed
+            // hold no resources to free
             break;
         }
 #endif // CONFIG_NETWORK_PROV_NETWORK_TYPE_WIFI
@@ -473,7 +473,6 @@ static void network_prov_config_command_cleanup(NetworkConfigPayload *resp, void
         ESP_LOGE(TAG, "Unsupported response type in cleanup_handler");
         break;
     }
-    return;
 }
 
 static esp_err_t network_prov_config_command_dispatcher(NetworkConfigPayload *req,

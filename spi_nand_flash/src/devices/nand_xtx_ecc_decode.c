@@ -30,6 +30,7 @@ nand_ecc_status_t nand_xtx_ecc_decode(uint8_t status_c0)
         return NAND_ECC_NOT_CORRECTED;
     case XTX_ECCS_8_CORRECTED:
         return NAND_ECC_8_BITS_CORRECTED;
+    default:
+        return NAND_ECC_INVALID;    /* unreachable: NAND_ECC_2BIT_FIELD() is 2 bits wide */
     }
-    return NAND_ECC_INVALID;    /* unreachable: NAND_ECC_2BIT_FIELD() is 2 bits wide */
 }

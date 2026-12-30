@@ -178,7 +178,6 @@ static void network_ctrl_cmd_cleanup(NetworkCtrlPayload *resp, void *priv_data)
         ESP_LOGE(TAG, "Unsupported response type in cleanup_handler");
         break;
     }
-    return;
 }
 
 static esp_err_t network_ctrl_cmd_dispatcher(NetworkCtrlPayload *req,

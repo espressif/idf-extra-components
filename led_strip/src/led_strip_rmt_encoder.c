@@ -114,7 +114,7 @@ esp_err_t rmt_new_led_strip_encoder(const led_strip_encoder_config_t *config, rm
     uint32_t t0l_ticks = led_strip_time_to_ticks(config->timings.t0l_ns, config->resolution, 1000000000);
     uint32_t t1h_ticks = led_strip_time_to_ticks(config->timings.t1h_ns, config->resolution, 1000000000);
     uint32_t t1l_ticks = led_strip_time_to_ticks(config->timings.t1l_ns, config->resolution, 1000000000);
-    uint32_t reset_half_ticks = led_strip_time_to_ticks(config->timings.reset_us, config->resolution, 1000000 * 2);
+    uint32_t reset_half_ticks = led_strip_time_to_ticks(config->timings.reset_us, config->resolution, 1000000ULL * 2);
     ESP_GOTO_ON_FALSE(led_strip_rmt_duration_in_range(t0h_ticks) && led_strip_rmt_duration_in_range(t0l_ticks) &&
                       led_strip_rmt_duration_in_range(t1h_ticks) && led_strip_rmt_duration_in_range(t1l_ticks) &&
                       led_strip_rmt_duration_in_range(reset_half_ticks),

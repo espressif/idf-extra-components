@@ -540,7 +540,9 @@ static esp_err_t network_prov_mgr_start_service(const char *service_name, const 
         return ret;
     }
 
-    /* Set protocomm security type for endpoint */
+    /* Set protocomm security type for endpoint. Branches are identical when the
+     * corresponding security versions are disabled in the Protocomm configuration. */
+    // NOLINTNEXTLINE(bugprone-branch-clone)
     if (prov_ctx->security == 0) {
 #ifdef CONFIG_ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_0
         ret = protocomm_set_security(prov_ctx->pc, "prov-session",
@@ -1218,7 +1220,7 @@ static esp_err_t update_wifi_scan_results(void)
         ESP_LOGD(TAG, "Scan results :");
     }
     ESP_LOGD(TAG, "\tS.N. %-32s %-12s %s %s", "SSID", "BSSID", "RSSI", "AUTH");
-    for (uint8_t i = 0; i < prov_ctx->ap_list_len[curr_channel]; i++) {
+    for (uint16_t i = 0; i < prov_ctx->ap_list_len[curr_channel]; i++) {
         ESP_LOGD(TAG, "\t[%2d] %-32s %02x%02x%02x%02x%02x%02x %4d %4d", i,
                  prov_ctx->ap_list[curr_channel][i].ssid,
                  prov_ctx->ap_list[curr_channel][i].bssid[0],
@@ -1590,7 +1592,7 @@ esp_err_t network_prov_mgr_configure_wifi_sta(wifi_config_t *wifi_cfg)
     }
     /* Connect to AP after one second so that the response can
      * be sent to the client successfully, before a channel change happens*/
-    if (esp_timer_start_once(prov_ctx->wifi_connect_timer, 1000 * 1000U) != ESP_OK) {
+    if (esp_timer_start_once(prov_ctx->wifi_connect_timer, 1000 * 1000ULL) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to start Wi-Fi connect timer");
         RELEASE_LOCK(prov_ctx_lock);
         return ESP_FAIL;
@@ -2064,7 +2066,7 @@ static void network_prov_mgr_event_handler_internal(
         if (!prov_ctx->mgr_info.capabilities.no_auto_stop) {
             ESP_LOGD(TAG, "Starting %d sec timer for stop_prov_timer_cb()",
                      CONFIG_NETWORK_PROV_AUTOSTOP_TIMEOUT);
-            esp_timer_start_once(prov_ctx->autostop_timer, CONFIG_NETWORK_PROV_AUTOSTOP_TIMEOUT * 1000000U);
+            esp_timer_start_once(prov_ctx->autostop_timer, CONFIG_NETWORK_PROV_AUTOSTOP_TIMEOUT * 1000000ULL);
         }
 
         /* Execute user registered callback handler */
@@ -2140,7 +2142,7 @@ static void network_prov_mgr_event_handler_internal(
         if (!prov_ctx->mgr_info.capabilities.no_auto_stop) {
             ESP_LOGD(TAG, "Starting %d sec timer for stop_prov_timer_cb()",
                      CONFIG_NETWORK_PROV_AUTOSTOP_TIMEOUT);
-            esp_timer_start_once(prov_ctx->autostop_timer, CONFIG_NETWORK_PROV_AUTOSTOP_TIMEOUT * 1000000U);
+            esp_timer_start_once(prov_ctx->autostop_timer, CONFIG_NETWORK_PROV_AUTOSTOP_TIMEOUT * 1000000ULL);
         }
         esp_timer_stop(prov_ctx->thread_timeout_timer);
         /* Execute user registered callback handler */

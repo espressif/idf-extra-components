@@ -187,7 +187,7 @@ bool esp_daylight_calc_sunrise_sunset_location(int year, int month, int day,
 
 time_t esp_daylight_apply_offset(time_t base_time, int offset_minutes)
 {
-    return base_time + (offset_minutes * 60);
+    return base_time + ((time_t)offset_minutes * 60);
 }
 
 bool esp_daylight_get_sunrise_today(const esp_daylight_location_t *location, time_t *sunrise_utc)

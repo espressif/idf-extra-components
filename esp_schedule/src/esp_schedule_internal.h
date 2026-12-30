@@ -7,7 +7,6 @@
 #pragma once
 
 #include "esp_schedule.h"
-#include "esp_schedule.h"
 
 typedef struct esp_schedule {
     char name[MAX_SCHEDULE_NAME_LEN + 1];
