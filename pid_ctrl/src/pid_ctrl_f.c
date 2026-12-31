@@ -7,6 +7,7 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <sys/param.h>
+#include <math.h>
 #include "esp_check.h"
 #include "esp_log.h"
 #include "pid_ctrl.h"
@@ -14,18 +15,26 @@
 static const char *TAG = "pid_ctrl";
 
 struct pid_ctrl_block_f_t {
+    bool enable_output_limit;
+    bool enable_internal_state_limit;
+
     float kp;
     float ki;
     float kd;
-    float previous_err1;
-    float previous_err2;
-    float integral_err;
-    float last_output;
-    float max_output;
-    float min_output;
-    float max_integral;
-    float min_integral;
-    float (*calculate_func)(struct pid_ctrl_block_f_t *pid, float error);
+    float output_max;
+    float output_min;
+    float internal_state_max;
+    float internal_state_min;
+
+    float err_prev1;
+    float err_prev2;
+    union {
+        float internal_state;
+        float i_term;             /*!< Positional PID */
+        float output_prev_term;   /*!< Incremental PID */
+    };
+
+    float (*cal_func)(struct pid_ctrl_block_f_t *pid, float err);
 };
 
 static inline float pid_clamp_f(float value, float min_value, float max_value)
@@ -33,62 +42,58 @@ static inline float pid_clamp_f(float value, float min_value, float max_value)
     return MAX(min_value, MIN(value, max_value));
 }
 
-static float pid_calc_positional_f(struct pid_ctrl_block_f_t *pid, float error)
+static float pid_calculate_positional_f(struct pid_ctrl_block_f_t *pid, float err)
 {
-    float output;
+    pid->i_term += pid->ki * err;
+    /* The limited integral term contributes to the current cycle's output. */
+    pid->i_term = pid_clamp_f(pid->i_term, pid->internal_state_min, pid->internal_state_max);
 
-    pid->integral_err += error;
-    pid->integral_err = pid_clamp_f(pid->integral_err, pid->min_integral, pid->max_integral);
+    float output_raw = pid->kp * err +
+                       pid->i_term +
+                       pid->kd * (err - pid->err_prev1);
 
-    output = error * pid->kp +
-             (error - pid->previous_err1) * pid->kd +
-             pid->integral_err * pid->ki;
-    output = pid_clamp_f(output, pid->min_output, pid->max_output);
+    pid->err_prev1 = err;
 
-    pid->previous_err1 = error;
-    return output;
+    return pid_clamp_f(output_raw, pid->output_min, pid->output_max);
 }
 
-static float pid_calc_incremental_f(struct pid_ctrl_block_f_t *pid, float error)
+static float pid_calculate_incremental_f(struct pid_ctrl_block_f_t *pid, float err)
 {
-    float output;
+    float output_raw = pid->kp * (err - pid->err_prev1) +
+                       pid->ki * err +
+                       pid->kd * (err - pid->err_prev1 - pid->err_prev1 + pid->err_prev2) +
+                       pid->output_prev_term;
 
-    output = (error - pid->previous_err1) * pid->kp +
-             (error - pid->previous_err1 - pid->previous_err1 + pid->previous_err2) * pid->kd +
-             error * pid->ki +
-             pid->last_output;
-    output = pid_clamp_f(output, pid->min_output, pid->max_output);
+    /* The limited output history affects the next cycle, not the current output. */
+    pid->output_prev_term = pid_clamp_f(output_raw, pid->internal_state_min, pid->internal_state_max);
 
-    pid->previous_err2 = pid->previous_err1;
-    pid->previous_err1 = error;
-    pid->last_output = output;
-    return output;
+    pid->err_prev2 = pid->err_prev1;
+    pid->err_prev1 = err;
+
+    return pid_clamp_f(output_raw, pid->output_min, pid->output_max);
 }
 
 esp_err_t pid_update_parameters_f(pid_ctrl_block_handle_f_t pid, const pid_ctrl_parameter_f_t *params)
 {
     struct pid_ctrl_block_f_t *b = (struct pid_ctrl_block_f_t *)pid;
-
-    ESP_RETURN_ON_FALSE(b && params, ESP_ERR_INVALID_ARG, TAG, "invalid argument");
+    if (!b || !params) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (b->enable_output_limit && params->output_max < params->output_min) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (b->enable_internal_state_limit && params->internal_state_max < params->internal_state_min) {
+        return ESP_ERR_INVALID_ARG;
+    }
 
     b->kp = params->kp;
     b->ki = params->ki;
     b->kd = params->kd;
-    b->max_output = params->max_output;
-    b->min_output = params->min_output;
-    b->max_integral = params->max_integral;
-    b->min_integral = params->min_integral;
-
-    switch (params->cal_type) {
-    case PID_CAL_TYPE_INCREMENTAL:
-        b->calculate_func = pid_calc_incremental_f;
-        break;
-    case PID_CAL_TYPE_POSITIONAL:
-        b->calculate_func = pid_calc_positional_f;
-        break;
-    default:
-        ESP_RETURN_ON_FALSE(false, ESP_ERR_INVALID_ARG, TAG, "invalid PID calculation type:%d", params->cal_type);
-    }
+    /* Use infinite bounds for disabled limits to avoid enable checks during PID computation. */
+    b->output_max = b->enable_output_limit ? params->output_max : INFINITY;
+    b->output_min = b->enable_output_limit ? params->output_min : -INFINITY;
+    b->internal_state_max = b->enable_internal_state_limit ? params->internal_state_max : INFINITY;
+    b->internal_state_min = b->enable_internal_state_limit ? params->internal_state_min : -INFINITY;
 
     return ESP_OK;
 }
@@ -103,6 +108,16 @@ esp_err_t pid_new_control_block_f(const pid_ctrl_config_f_t *config, pid_ctrl_bl
     pid = calloc(1, sizeof(struct pid_ctrl_block_f_t));
     ESP_GOTO_ON_FALSE(pid, ESP_ERR_NO_MEM, err, TAG, "no mem for PID control block");
 
+    pid->enable_output_limit = config->flags.enable_output_limit;
+    pid->enable_internal_state_limit = config->flags.enable_internal_state_limit;
+    if (config->cal_type == PID_CAL_TYPE_INCREMENTAL) {
+        pid->cal_func = pid_calculate_incremental_f;
+    } else if (config->cal_type == PID_CAL_TYPE_POSITIONAL) {
+        pid->cal_func = pid_calculate_positional_f;
+    } else {
+        ESP_GOTO_ON_FALSE(false, ESP_ERR_INVALID_ARG, err, TAG, "invalid PID calculation type:%d", config->cal_type);
+    }
+
     ESP_GOTO_ON_ERROR(pid_update_parameters_f(pid, &config->init_param), err, TAG, "init PID parameters failed");
     *ret_pid = pid;
     return ret;
@@ -112,31 +127,45 @@ err:
     return ret;
 }
 
-esp_err_t pid_del_control_block_f(pid_ctrl_block_handle_f_t pid)
+esp_err_t pid_delete_control_block_f(pid_ctrl_block_handle_f_t pid)
 {
     ESP_RETURN_ON_FALSE(pid, ESP_ERR_INVALID_ARG, TAG, "invalid argument");
     free(pid);
     return ESP_OK;
 }
 
-esp_err_t pid_compute_f(pid_ctrl_block_handle_f_t pid, float input_error, float *ret_result)
+esp_err_t pid_compute_f(pid_ctrl_block_handle_f_t pid, float err, float *ret_result)
 {
     struct pid_ctrl_block_f_t *b = (struct pid_ctrl_block_f_t *)pid;
+    if (!b || !ret_result) {
+        return ESP_ERR_INVALID_ARG;
+    }
 
-    ESP_RETURN_ON_FALSE(b && ret_result, ESP_ERR_INVALID_ARG, TAG, "invalid argument");
-    *ret_result = b->calculate_func(b, input_error);
+    *ret_result = b->cal_func(b, err);
     return ESP_OK;
 }
 
-esp_err_t pid_reset_ctrl_block_f(pid_ctrl_block_handle_f_t pid)
+esp_err_t pid_adjust_internal_state_f(pid_ctrl_block_handle_f_t pid, float delta)
 {
     struct pid_ctrl_block_f_t *b = (struct pid_ctrl_block_f_t *)pid;
+    if (!b) {
+        return ESP_ERR_INVALID_ARG;
+    }
 
-    ESP_RETURN_ON_FALSE(b, ESP_ERR_INVALID_ARG, TAG, "invalid argument");
+    b->internal_state += delta;
+    b->internal_state = pid_clamp_f(b->internal_state, b->internal_state_min, b->internal_state_max);
+    return ESP_OK;
+}
 
-    b->integral_err = 0.0f;
-    b->previous_err1 = 0.0f;
-    b->previous_err2 = 0.0f;
-    b->last_output = 0.0f;
+esp_err_t pid_reset_control_block_f(pid_ctrl_block_handle_f_t pid)
+{
+    struct pid_ctrl_block_f_t *b = (struct pid_ctrl_block_f_t *)pid;
+    if (!b) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    b->err_prev1 = 0.0f;
+    b->err_prev2 = 0.0f;
+    b->internal_state = 0.0f;
     return ESP_OK;
 }

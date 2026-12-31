@@ -8,6 +8,7 @@
  * and every-Q backends live in pid_ctrl_test.cpp.
  */
 
+#include <stdbool.h>
 #include "unity.h"
 #include "pid_ctrl.h"
 #include "IQmathLib.h"
@@ -19,31 +20,35 @@
 static void make_pos_f_cfg(pid_ctrl_config_f_t *cfg,
                            float kp, float ki, float kd,
                            float max_out, float min_out,
-                           float max_int, float min_int)
+                           float max_state, float min_state)
 {
+    cfg->cal_type = PID_CAL_TYPE_POSITIONAL;
+    cfg->flags.enable_output_limit = true;
+    cfg->flags.enable_internal_state_limit = true;
     cfg->init_param.kp = kp;
     cfg->init_param.ki = ki;
     cfg->init_param.kd = kd;
-    cfg->init_param.max_output = max_out;
-    cfg->init_param.min_output = min_out;
-    cfg->init_param.max_integral = max_int;
-    cfg->init_param.min_integral = min_int;
-    cfg->init_param.cal_type = PID_CAL_TYPE_POSITIONAL;
+    cfg->init_param.output_max = max_out;
+    cfg->init_param.output_min = min_out;
+    cfg->init_param.internal_state_max = max_state;
+    cfg->init_param.internal_state_min = min_state;
 }
 
 static void make_inc_f_cfg(pid_ctrl_config_f_t *cfg,
                            float kp, float ki, float kd,
                            float max_out, float min_out,
-                           float max_int, float min_int)
+                           float max_state, float min_state)
 {
+    cfg->cal_type = PID_CAL_TYPE_INCREMENTAL;
+    cfg->flags.enable_output_limit = true;
+    cfg->flags.enable_internal_state_limit = true;
     cfg->init_param.kp = kp;
     cfg->init_param.ki = ki;
     cfg->init_param.kd = kd;
-    cfg->init_param.max_output = max_out;
-    cfg->init_param.min_output = min_out;
-    cfg->init_param.max_integral = max_int;
-    cfg->init_param.min_integral = min_int;
-    cfg->init_param.cal_type = PID_CAL_TYPE_INCREMENTAL;
+    cfg->init_param.output_max = max_out;
+    cfg->init_param.output_min = min_out;
+    cfg->init_param.internal_state_max = max_state;
+    cfg->init_param.internal_state_min = min_state;
 }
 
 TEST_CASE("float positional PID: P-only", "[pid_ctrl][float][positional]")
@@ -58,7 +63,7 @@ TEST_CASE("float positional PID: P-only", "[pid_ctrl][float][positional]")
     TEST_ESP_OK(pid_compute(h, 0.1f, &out));
     TEST_ASSERT_FLOAT_WITHIN(TEST_EPS, 0.1f, out);
 
-    TEST_ESP_OK(pid_del_control_block(h));
+    TEST_ESP_OK(pid_delete_control_block(h));
 }
 
 TEST_CASE("float positional PID: integral accumulation", "[pid_ctrl][float][positional][integral]")
@@ -75,7 +80,7 @@ TEST_CASE("float positional PID: integral accumulation", "[pid_ctrl][float][posi
         TEST_ASSERT_FLOAT_WITHIN(TEST_EPS, 0.1f * i, out);
     }
 
-    TEST_ESP_OK(pid_del_control_block(h));
+    TEST_ESP_OK(pid_delete_control_block(h));
 }
 
 TEST_CASE("float positional PID: integral anti-windup (clamp)", "[pid_ctrl][float][positional][integral]")
@@ -94,7 +99,7 @@ TEST_CASE("float positional PID: integral anti-windup (clamp)", "[pid_ctrl][floa
     TEST_ESP_OK(pid_compute(h, 0.1f, &out));
     TEST_ASSERT_FLOAT_WITHIN(TEST_EPS, 0.5f, out);
 
-    TEST_ESP_OK(pid_del_control_block(h));
+    TEST_ESP_OK(pid_delete_control_block(h));
 }
 
 TEST_CASE("float positional PID: derivative on error change", "[pid_ctrl][float][positional][derivative]")
@@ -113,7 +118,7 @@ TEST_CASE("float positional PID: derivative on error change", "[pid_ctrl][float]
     TEST_ESP_OK(pid_compute(h, 0.5f, &out));
     TEST_ASSERT_FLOAT_WITHIN(TEST_EPS, 0.0f, out);
 
-    TEST_ESP_OK(pid_del_control_block(h));
+    TEST_ESP_OK(pid_delete_control_block(h));
 }
 
 TEST_CASE("float positional PID: output clamping", "[pid_ctrl][float][positional][clamp]")
@@ -124,14 +129,14 @@ TEST_CASE("float positional PID: output clamping", "[pid_ctrl][float][positional
     TEST_ESP_OK(pid_new_control_block(&cfg, &h));
 
     float out = 0.0f;
-    /* Positive error drives output to max_output */
+    /* Positive error drives output to output_max */
     TEST_ESP_OK(pid_compute(h, 1.0f, &out));
     TEST_ASSERT_FLOAT_WITHIN(TEST_EPS, 0.05f, out);
-    /* Negative error drives output to min_output */
+    /* Negative error drives output to output_min */
     TEST_ESP_OK(pid_compute(h, -1.0f, &out));
     TEST_ASSERT_FLOAT_WITHIN(TEST_EPS, -0.05f, out);
 
-    TEST_ESP_OK(pid_del_control_block(h));
+    TEST_ESP_OK(pid_delete_control_block(h));
 }
 
 TEST_CASE("float incremental PID: first step", "[pid_ctrl][float][incremental]")
@@ -150,7 +155,7 @@ TEST_CASE("float incremental PID: first step", "[pid_ctrl][float][incremental]")
     TEST_ESP_OK(pid_compute(h, 0.1f, &out));
     TEST_ASSERT_FLOAT_WITHIN(TEST_EPS, 0.35f, out);
 
-    TEST_ESP_OK(pid_del_control_block(h));
+    TEST_ESP_OK(pid_delete_control_block(h));
 }
 
 TEST_CASE("float incremental PID: accumulates previous output over steps", "[pid_ctrl][float][incremental]")
@@ -172,7 +177,7 @@ TEST_CASE("float incremental PID: accumulates previous output over steps", "[pid
     TEST_ESP_OK(pid_compute(h, 0.3f, &out));
     TEST_ASSERT_FLOAT_WITHIN(TEST_EPS, 0.3f, out);
 
-    TEST_ESP_OK(pid_del_control_block(h));
+    TEST_ESP_OK(pid_delete_control_block(h));
 }
 
 TEST_CASE("float incremental PID: output clamping", "[pid_ctrl][float][incremental][clamp]")
@@ -183,38 +188,34 @@ TEST_CASE("float incremental PID: output clamping", "[pid_ctrl][float][increment
     TEST_ESP_OK(pid_new_control_block(&cfg, &h));
 
     float out = 0.0f;
-    /* Large positive error gives a delta far above max_output */
+    /* Large positive error gives a delta far above output_max */
     TEST_ESP_OK(pid_compute(h, 10.0f, &out));
     TEST_ASSERT_FLOAT_WITHIN(TEST_EPS, 0.05f, out);
 
-    TEST_ESP_OK(pid_del_control_block(h));
+    TEST_ESP_OK(pid_delete_control_block(h));
 }
 
-TEST_CASE("float PID update_parameters: switch type and gains", "[pid_ctrl][float][update]")
+TEST_CASE("float PID update_parameters: change gains", "[pid_ctrl][float][update]")
 {
     pid_ctrl_config_f_t cfg;
     make_pos_f_cfg(&cfg, 1.0f, 0.0f, 0.0f, 100.0f, -100.0f, 100.0f, -100.0f);
     pid_ctrl_block_handle_f_t h = NULL;
     TEST_ESP_OK(pid_new_control_block(&cfg, &h));
 
-    /* Change Kp and switch to incremental */
-    pid_ctrl_parameter_f_t params = {
-        .kp = 3.0f,
-        .ki = 0.0f,
-        .kd = 0.0f,
-        .max_output = 100.0f,
-        .min_output = -100.0f,
-        .max_integral = 100.0f,
-        .min_integral = -100.0f,
-        .cal_type = PID_CAL_TYPE_INCREMENTAL,
-    };
+    /* Run baseline test first */
+    float out = 0.0f;
+    TEST_ESP_OK(pid_compute(h, 0.1f, &out));
+    TEST_ASSERT_FLOAT_WITHIN(TEST_EPS, 0.1f, out);
+
+    /* Change Kp */
+    pid_ctrl_parameter_f_t params = cfg.init_param;
+    params.kp = 3.0f;
     TEST_ESP_OK(pid_update_parameters(h, &params));
 
-    float out = 0.0f;
     TEST_ESP_OK(pid_compute(h, 0.1f, &out));
     TEST_ASSERT_FLOAT_WITHIN(TEST_EPS, 0.3f, out);
 
-    TEST_ESP_OK(pid_del_control_block(h));
+    TEST_ESP_OK(pid_delete_control_block(h));
 }
 
 TEST_CASE("float PID reset clears accumulated state", "[pid_ctrl][float][reset]")
@@ -231,11 +232,11 @@ TEST_CASE("float PID reset clears accumulated state", "[pid_ctrl][float][reset]"
     TEST_ASSERT_FLOAT_WITHIN(TEST_EPS, 0.2f, out);
 
     /* Reset: integral and error history must be cleared */
-    TEST_ESP_OK(pid_reset_ctrl_block(h));
+    TEST_ESP_OK(pid_reset_control_block(h));
     TEST_ESP_OK(pid_compute(h, 0.1f, &out));
     TEST_ASSERT_FLOAT_WITHIN(TEST_EPS, 0.1f, out);
 
-    TEST_ESP_OK(pid_del_control_block(h));
+    TEST_ESP_OK(pid_delete_control_block(h));
 }
 
 TEST_CASE("float PID invalid inputs", "[pid_ctrl][float][error]")
@@ -249,7 +250,10 @@ TEST_CASE("float PID invalid inputs", "[pid_ctrl][float][error]")
 
     TEST_ESP_ERR(ESP_ERR_INVALID_ARG, pid_new_control_block(null_cfg, &h));
     TEST_ESP_ERR(ESP_ERR_INVALID_ARG, pid_new_control_block(&cfg, NULL));
-    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, pid_del_control_block(null_h));
+    pid_ctrl_config_f_t bad_cfg = cfg;
+    bad_cfg.cal_type = (pid_calculate_type_t)0x7f;
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, pid_new_control_block(&bad_cfg, &h));
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, pid_delete_control_block(null_h));
 
     pid_ctrl_block_handle_f_t ok = NULL;
     TEST_ESP_OK(pid_new_control_block(&cfg, &ok));
@@ -261,12 +265,9 @@ TEST_CASE("float PID invalid inputs", "[pid_ctrl][float][error]")
     TEST_ESP_ERR(ESP_ERR_INVALID_ARG, pid_update_parameters(null_h, &params));
     TEST_ESP_ERR(ESP_ERR_INVALID_ARG, pid_update_parameters(ok, NULL));
 
-    params.cal_type = (pid_calculate_type_t)0x7f;
-    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, pid_update_parameters(ok, &params));
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, pid_reset_control_block(null_h));
 
-    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, pid_reset_ctrl_block(null_h));
-
-    TEST_ESP_OK(pid_del_control_block(ok));
+    TEST_ESP_OK(pid_delete_control_block(ok));
 }
 
 TEST_CASE("C _Generic API: IQ dispatch picks the backend from the Q-format",
@@ -275,27 +276,19 @@ TEST_CASE("C _Generic API: IQ dispatch picks the backend from the Q-format",
     /* IQmath algorithm coverage lives in pid_ctrl_test.cpp. This case
      * only pins down that _Generic picks Q8 vs Q24 from the config. */
     pid_ctrl_config_iq8_t cfg8 = {
+        .cal_type = PID_CAL_TYPE_POSITIONAL,
         .init_param = {
             .kp = _IQ8(1.0f),
             .ki = _IQ8(0.0f),
             .kd = _IQ8(0.0f),
-            .max_output = _IQ8(100.0f),
-            .min_output = _IQ8(-100.0f),
-            .max_integral = _IQ8(100.0f),
-            .min_integral = _IQ8(-100.0f),
-            .cal_type = PID_CAL_TYPE_POSITIONAL,
         },
     };
     pid_ctrl_config_iq24_t cfg24 = {
+        .cal_type = PID_CAL_TYPE_POSITIONAL,
         .init_param = {
             .kp = _IQ24(1.0f),
             .ki = _IQ24(0.0f),
             .kd = _IQ24(0.0f),
-            .max_output = _IQ24(100.0f),
-            .min_output = _IQ24(-100.0f),
-            .max_integral = _IQ24(100.0f),
-            .min_integral = _IQ24(-100.0f),
-            .cal_type = PID_CAL_TYPE_POSITIONAL,
         },
     };
     pid_ctrl_block_handle_iq8_t h8 = NULL;
@@ -310,6 +303,6 @@ TEST_CASE("C _Generic API: IQ dispatch picks the backend from the Q-format",
     TEST_ASSERT_FLOAT_WITHIN(TEST_IQ8_EPS, 0.25f, _IQ8toF(out8));
     TEST_ASSERT_FLOAT_WITHIN(TEST_IQ_EPS, 0.25f, _IQ24toF(out24));
 
-    TEST_ESP_OK(pid_del_control_block(h8));
-    TEST_ESP_OK(pid_del_control_block(h24));
+    TEST_ESP_OK(pid_delete_control_block(h8));
+    TEST_ESP_OK(pid_delete_control_block(h24));
 }
