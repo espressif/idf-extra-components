@@ -1,0 +1,2 @@
+# Exercise the Yoga configuration where assertFatal() throws std::logic_error.
+CONFIG_COMPILER_CXX_EXCEPTIONS=y

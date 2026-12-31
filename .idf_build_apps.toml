@@ -52,6 +52,7 @@ manifest_file = [
     "thorvg/.build-test-rules.yml",
     "touch_element/.build-test-rules.yml",
     "xymodem/.build-test-rules.yml",
+    "yogalayout/.build-test-rules.yml",
     "zlib/.build-test-rules.yml",
     "libjpeg-turbo/.build-test-rules.yml",
     ".build-test-rules.yml",

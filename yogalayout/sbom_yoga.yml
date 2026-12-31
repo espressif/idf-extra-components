@@ -1,0 +1,7 @@
+name: yoga
+version: 3.2.1
+cpe: cpe:2.3:a:facebook:yoga:{}:*:*:*:*:*:*:*
+supplier: 'Organization: Meta Platforms, Inc.'
+description: Yoga is a cross-platform layout engine implementing Flexbox, used by React Native and other projects
+url: https://github.com/react/yoga/
+hash: 042f5013152eb81c1552dec945b88f7b95ca350f

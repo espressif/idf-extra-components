@@ -78,6 +78,7 @@ body:
         - touch_element
         - unit-test-app
         - xymodem
+        - yogalayout
         - zlib
         - libjpeg-turbo
         - Other

@@ -1,0 +1,4 @@
+yogalayout/test_apps:
+  enable:
+    - if: IDF_TARGET in ["esp32", "esp32s3", "esp32s31"]
+      reason: "Sufficient to test on representative Xtensa and RISC-V targets"

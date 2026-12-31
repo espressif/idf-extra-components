@@ -80,6 +80,7 @@ jobs:
             touch_element
             unit-test-app
             xymodem
+            yogalayout
             zlib
             libpng
             libjpeg-turbo
