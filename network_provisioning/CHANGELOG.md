@@ -1,3 +1,14 @@
+# 1.5.1 (30-December-2026)
+
+- Fix `esp_prov` Security 2 (SRP6a) client dropping leading zero bytes from the
+  salt and from `SHA512(I ":" p)` when computing `x` and `M`, which caused
+  authentication to fail for affected salts/passwords (~1 in 256 username/password pairs on
+  current firmware, ~1 in 128 on older firmware). `generate_salt_and_verifier()`
+  now generates exact `len_s`-byte salts with a non-zero first byte, matching
+  `esp_srp.c` for compatibility with legacy clients.
+- Add `tool/esp_prov/requirements.txt` and standalone virtual environment setup
+  instructions in `tool/esp_prov/README.md`.
+
 # 1.5.0 (8-December-2026)
 
 - Add `NETWORK_PROV_NETWORK_TYPE_NONE`, a third network type for a data
