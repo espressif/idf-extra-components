@@ -1,0 +1,32 @@
+{
+  "sequence_number": 3,
+  "vendor": "arm.com",
+  "class_id": "1492af14-2569-5e48-bf42-9b2d51f2ab45",
+  "components": [
+    {
+      "id": [
+        {
+          "hex": "00"
+        }
+      ],
+      "slots": [
+        {
+          "digest": "00112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210",
+          "size": 34768,
+          "uri": "http://example.com/file1.bin"
+        },
+        {
+          "digest": "0123456789abcdeffedcba987654321000112233445566778899aabbccddeeff",
+          "size": 76834,
+          "uri": "http://example.com/file2.bin"
+        }
+      ]
+    }
+  ],
+  "signing": {
+    "keys": [
+      "spec_private.pem"
+    ],
+    "alg": "ES256"
+  }
+}
