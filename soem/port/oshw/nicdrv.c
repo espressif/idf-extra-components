@@ -222,7 +222,7 @@ int ecx_closenic(ecx_portt *port)
 /* Transmit a prepared Ethernet frame through ESP-IDF Ethernet driver.
    Eth header prefilled. ECAT header and datagrams assembled by SOEM core.
    Call esp_eth_transmit() to ask esp_eth driver send the whole eth frame. ESP_OK doesn't mean bitstream has already on the wire.
-   @return lp, Number of bytes sent. */
+   @return lp, Number of bytes sent; -1 if Ethernet transmission failed. */
 int ecx_outframe(ecx_portt *port, uint8 idx, int stacknumber)
 {
     (void)stacknumber; /* Only the primary path is supported. */
@@ -232,8 +232,16 @@ int ecx_outframe(ecx_portt *port, uint8 idx, int stacknumber)
 
     int lp = port->txbuflength[idx];
     esp_eth_handle_t eth = (esp_eth_handle_t)port->eth_handle;
-    if ((eth == NULL) ||
-            (esp_eth_transmit(eth, port->txbuf[idx], (size_t)lp) != ESP_OK)) {
+    esp_err_t eth_tx_ret = ESP_ERR_INVALID_STATE;
+
+    if (eth != NULL) {
+        /* Serialize the Ethernet TX path for concurrent SOEM callers. */
+        osal_mutex_lock(port->tx_mutex);
+        eth_tx_ret = esp_eth_transmit(eth, port->txbuf[idx], (size_t)lp);
+        osal_mutex_unlock(port->tx_mutex);
+    }
+
+    if (eth_tx_ret != ESP_OK) {
         port->rxbufstat[idx] = EC_BUF_EMPTY; /* In case the slot occupied still. */
         return -1;
     }

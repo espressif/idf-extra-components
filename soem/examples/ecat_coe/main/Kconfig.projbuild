@@ -1,0 +1,59 @@
+menu "Example Configuration"
+
+    choice EXAMPLE_DEVICE_CONTROL_MODE
+        prompt "Device control mode"
+        default EXAMPLE_DEVICE_CONTROL_MODE_INTERACTIVE
+        help
+            Select how the example handles field-device PDO process data.
+
+        config EXAMPLE_DEVICE_CONTROL_MODE_BUILT_IN
+            bool "Built-in control"
+            help
+                Execute product-specific control logic directly in the PDO RT
+                task. This example demonstrates EV1616DP control.
+
+        config EXAMPLE_DEVICE_CONTROL_MODE_INTERACTIVE
+            bool "Interactive control through the PDO bridge"
+            help
+                Allow NRT clients such as the Console CLI to exchange PDO input
+                snapshots and output requests with the PDO RT task.
+
+    endchoice
+
+    config EXAMPLE_PDO_CYCLE_PERIOD_US
+        int "PDO cycle period (us)"
+        default 1000
+        range 1000 1000000
+        help
+            Set the cyclic PDO task period in microseconds. A 1000 us period is
+            strongly recommended together with CONFIG_FREERTOS_HZ=1000.
+
+    config EXAMPLE_IOMAP_SIZE
+        int "SOEM IOmap buffer size (bytes)"
+        default 4096
+        range 1 65536
+        help
+            Set the static IOmap buffer size. Increase this value if the mapped
+            process data of the EtherCAT network exceeds the default size.
+
+    config EXAMPLE_PDO_TASK_STACK_SIZE
+        int "PDO task stack size (bytes)"
+        default 4096
+        range 2048 65536
+
+    config EXAMPLE_SDO_READ_MAX_BYTES
+        int "Maximum Console SDO read size (bytes)"
+        default 256
+        range 1 4096
+        help
+            Limit the dynamic buffer allocated by one sdo-read command.
+
+    config EXAMPLE_MAX_LOGGED_OD_OBJECTS
+        int "Maximum logged OD objects per slave"
+        default 32
+        range 1 SOEM_EC_MAXODLIST
+        help
+            Limit the number of Object Dictionary indexes printed during
+            startup diagnostics.
+
+endmenu
