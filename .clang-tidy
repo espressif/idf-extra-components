@@ -1,0 +1,114 @@
+---
+# Authoritative check list. CI (and the local command documented in
+# .github/clang-tidy/README.md) passes this file via -config-file without
+# -checks, and IDEs (clangd) discover it automatically, so nothing needs
+# to be kept in sync elsewhere.
+# Check selection follows common embedded-C practice (LVGL, libuv, systemd,
+# LLVM): full clang-analyzer + bugprone + misc + performance + readability,
+# cherry-picked CERT checks, and explicitly documented disables for checks
+# that are noisy or conflict with ESP-IDF conventions.
+# clang-analyzer-*: path-sensitive bugs (null deref, use after free, leaks,
+#   uninitialised reads, array bounds, va_list misuse).
+#   without security.insecureAPI.DeprecatedOrUnsafeBufferHandling: newlib has
+#     no C11 Annex K *_s functions (LVGL and libuv disable it for the same reason).
+#   without optin.performance.Padding: struct member order is often deliberate
+#     (ABI / hardware layout).
+# bugprone-*: patterns that are often bugs, without
+#   assignment-in-if-condition: `if ((err = foo()) != ESP_OK)` is a common idiom.
+#   branch-clone: identical branches are often intentional in HAL/port code.
+#   easily-swappable-parameters: flags every (ptr, len, len) style signature.
+#   macro-parentheses: too many false positives with IDF macros.
+#   reserved-identifier: flags every name starting with _, which ESP-IDF uses
+#     extensively for internal symbols. NOTE: cert-dcl37-c and cert-dcl51-cpp
+#     are aliases of this check; do not enable them (or cert-*) without care.
+# cert-err33-c: ignored return value of a function that can fail.
+# cert-str34-c: char sign-extended to a larger integer.
+# cert-flp30-c: float loop counter.
+# misc-*, without
+#   include-cleaner: IWYU-style include churn, high false-positive rate.
+#   no-recursion: recursion is acceptable in this code base.
+#   non-private-member-variables-in-classes: C++ class style, not applicable.
+#   unused-parameters: callback signatures routinely have unused parameters.
+# readability-*, without
+#   avoid-const-params-in-decls: const in declarations is harmless.
+#   function-cognitive-complexity: re-enable with a tuned Threshold for
+#     dedicated refactoring campaigns.
+#   identifier-length: flags idiomatic short names (i, it, js, ...).
+#   magic-numbers: register maps and protocol constants are everywhere.
+# concurrency-*: flags non-thread-safe libc calls (strtok, getenv, ...).
+# portability-* is intentionally NOT enabled: portability-avoid-pragma-once
+# conflicts with the ESP-IDF convention of using #pragma once.
+Checks: >-
+  -*,
+  clang-analyzer-*,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  -clang-analyzer-optin.performance.Padding,
+  bugprone-*,
+  -bugprone-assignment-in-if-condition,
+  -bugprone-branch-clone,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-macro-parentheses,
+  -bugprone-reserved-identifier,
+  cert-err33-c,
+  cert-flp30-c,
+  cert-str34-c,
+  misc-*,
+  -misc-include-cleaner,
+  -misc-no-recursion,
+  -misc-non-private-member-variables-in-classes,
+  -misc-unused-parameters,
+  performance-*,
+  readability-*,
+  -readability-avoid-const-params-in-decls,
+  -readability-function-cognitive-complexity,
+  -readability-identifier-length,
+  -readability-magic-numbers,
+  concurrency-*
+
+# Single source of truth for ALL file-level exclusions: CI scaffolding (.github),
+# third-party code, generated code, and git submodules. Used directly by
+# clang-tidy for headers (and #included .c files), and read by
+# .github/clang-tidy/generate_args.py to build the run-clang-tidy -source-filter
+# so excluded translation units are skipped entirely. generate_args.py also
+# verifies that every .gitmodules path is covered by this regex.
+# NOTE: this is a double-quoted YAML scalar using backslash line continuations;
+# a trailing space after any backslash breaks the regex. Keep one entry per line.
+ExcludeHeaderFilterRegex: "\
+(^|/)(\
+\\.github/|\
+esp_sysview/src/SEGGER/|\
+esp_sysview/src/Sample/|\
+iqmath/|\
+dhara/dhara/|\
+network_provisioning/proto-c/|\
+jsmn/include/|\
+qrcode/qrcodegen\\.c$|\
+libsodium/libsodium/|\
+cbor/tinycbor/|\
+nghttp/nghttp2/|\
+expat/expat/|\
+coap/libcoap/|\
+eigen/eigen/|\
+fmt/fmt/|\
+esp_delta_ota/detools/|\
+quirc/quirc/|\
+zlib/zlib/|\
+libpng/libpng/|\
+coremark/coremark/|\
+freetype/freetype/|\
+catch2/Catch2/|\
+supertinycron/supertinycron/|\
+thorvg/thorvg/|\
+libjpeg-turbo/libjpeg-turbo/|\
+argtable3/argtable3/|\
+cjson/cJSON/|\
+lua/lua/|\
+qoi/qoi/|\
+brotli/brotli/|\
+lz4/lz4/|\
+raylib/raylib/|\
+soem/soem/|\
+yogalayout/yoga/|\
+esp_lcd_sim/SDL/\
+)"
+...
